@@ -97,7 +97,7 @@ func createChannel(c *gin.Context) {
 		resp.InvalidJSON(c)
 		return
 	}
-	if err := validateChannelMatchRegex(channel.MatchRegex); err != nil {
+	if err := validateChannelModelSync(channel.MatchRegex, &channel.ModelListPath); err != nil {
 		respondChannelValidationFailed(c, err)
 		return
 	}
@@ -162,7 +162,7 @@ func updateChannel(c *gin.Context) {
 		resp.InvalidJSON(c)
 		return
 	}
-	if err := validateChannelMatchRegex(req.MatchRegex); err != nil {
+	if err := validateChannelModelSync(req.MatchRegex, req.ModelListPath); err != nil {
 		respondChannelValidationFailed(c, err)
 		return
 	}
@@ -232,7 +232,7 @@ func fetchModel(c *gin.Context) {
 		resp.InvalidJSON(c)
 		return
 	}
-	if err := validateChannelMatchRegex(request.MatchRegex); err != nil {
+	if err := validateChannelModelSync(request.MatchRegex, &request.ModelListPath); err != nil {
 		respondChannelValidationFailed(c, err)
 		return
 	}
@@ -242,6 +242,15 @@ func fetchModel(c *gin.Context) {
 		return
 	}
 	resp.Success(c, models)
+}
+
+func validateChannelModelSync(matchRegex, modelListPath *string) error {
+	if modelListPath != nil {
+		if _, err := model.NormalizeModelListPath(*modelListPath); err != nil {
+			return err
+		}
+	}
+	return validateChannelMatchRegex(matchRegex)
 }
 
 // validateChannelMatchRegex 校验同步过滤正则。写错的正则会让 helper.FetchModels 每轮

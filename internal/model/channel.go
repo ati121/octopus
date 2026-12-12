@@ -3,6 +3,7 @@ package model
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -119,6 +120,7 @@ type Channel struct {
 	// EndpointPath 覆盖出站协议默认的请求路径，例如把 System One 的默认
 	// /systemone 改成上游实际暴露的 /decisions。留空时沿用协议默认路径。
 	EndpointPath  string                `json:"endpoint_path" gorm:"type:varchar(512);not null;default:''"`
+	ModelListPath string                `json:"model_list_path" gorm:"type:varchar(2048);not null;default:''"`
 	ChannelProxy  *string               `json:"-" gorm:"column:channel_proxy"`
 	Stats         *StatsChannel         `json:"stats,omitempty" gorm:"-"`
 	MatchRegex    *string               `json:"match_regex"`
@@ -200,6 +202,7 @@ type ChannelUpdateRequest struct {
 	ChannelProxy    *string                `json:"-"`
 	ParamOverride   *string                `json:"param_override,omitempty"`
 	EndpointPath    *string                `json:"endpoint_path,omitempty"`
+	ModelListPath   *string                `json:"model_list_path,omitempty"`
 	MatchRegex      *string                `json:"match_regex,omitempty"`
 	RoundRobin      *bool                  `json:"round_robin,omitempty"`
 
@@ -259,6 +262,27 @@ func NormalizeEndpointPath(value string) (string, error) {
 	}
 	if strings.Contains(trimmed, "://") {
 		return "", fmt.Errorf("endpoint path must not contain a scheme")
+	}
+	return trimmed, nil
+}
+
+func NormalizeModelListPath(value string) (string, error) {
+	trimmed := strings.TrimSpace(value)
+	if trimmed == "" {
+		return "", nil
+	}
+	if len(trimmed) > 2048 {
+		return "", fmt.Errorf("model list path exceeds 2048 bytes")
+	}
+	if !strings.HasPrefix(trimmed, "/") || strings.HasPrefix(trimmed, "//") || strings.ContainsAny(trimmed, "#\\ ") {
+		return "", fmt.Errorf("model list path must start with a single / and contain no host, fragment, backslash or spaces")
+	}
+	parsed, err := url.ParseRequestURI(trimmed)
+	if err != nil || strings.HasPrefix(parsed.Path, "//") || strings.Contains(parsed.Path, `\`) {
+		return "", fmt.Errorf("invalid model list path")
+	}
+	if _, err := url.ParseQuery(parsed.RawQuery); err != nil {
+		return "", fmt.Errorf("invalid model list query parameters")
 	}
 	return trimmed, nil
 }

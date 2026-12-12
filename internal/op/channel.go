@@ -55,6 +55,11 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return err
 	}
 	channel.EndpointPath = endpointPath
+	modelListPath, err := model.NormalizeModelListPath(channel.ModelListPath)
+	if err != nil {
+		return err
+	}
+	channel.ModelListPath = modelListPath
 	if channel.ProxyMode == "" {
 		channel.ProxyMode = model.ProxyUsageModeDirect
 	}
@@ -362,6 +367,15 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 		selectFields = append(selectFields, "endpoint_path")
 		updates.EndpointPath = endpointPath
+	}
+	if req.ModelListPath != nil {
+		modelListPath, err := model.NormalizeModelListPath(*req.ModelListPath)
+		if err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		selectFields = append(selectFields, "model_list_path")
+		updates.ModelListPath = modelListPath
 	}
 	if req.MatchRegex != nil {
 		selectFields = append(selectFields, "match_regex")

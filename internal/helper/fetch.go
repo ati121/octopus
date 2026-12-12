@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -103,13 +104,33 @@ func fetchOpenAIModels(client *http.Client, ctx context.Context, request model.C
 	})
 }
 
-// fetchModelListCandidates 依次尝试 openAIModelListURLs 生成的候选地址，
-// 优先返回非空模型列表；所有候选均无模型时，认可明确成功的空列表。
-func fetchModelListCandidates(request model.Channel, fetchAt func(modelsURL string) ([]string, error)) ([]string, error) {
-	base := strings.TrimRight(strings.TrimSpace(request.GetBaseUrl()), "/")
-	urls := openAIModelListURLs(base)
-	if len(urls) == 0 {
+func modelListURLs(request model.Channel) ([]string, error) {
+	base := strings.TrimSpace(request.GetBaseUrl())
+	if strings.TrimRight(base, "/") == "" {
 		return nil, fmt.Errorf("empty channel base url")
+	}
+	path, err := model.NormalizeModelListPath(request.ModelListPath)
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return openAIModelListURLs(base), nil
+	}
+	origin, err := url.Parse(base)
+	if err != nil || origin.Hostname() == "" || (origin.Scheme != "http" && origin.Scheme != "https") {
+		return nil, fmt.Errorf("invalid channel base url")
+	}
+	endpoint, err := origin.Parse(path)
+	if err != nil {
+		return nil, err
+	}
+	return []string{endpoint.String()}, nil
+}
+
+func fetchModelListCandidates(request model.Channel, fetchAt func(modelsURL string) ([]string, error)) ([]string, error) {
+	urls, err := modelListURLs(request)
+	if err != nil {
+		return nil, err
 	}
 	var lastErr error
 	sawEmptyList := false
@@ -131,7 +152,7 @@ func fetchModelListCandidates(request model.Channel, fetchAt func(modelsURL stri
 	if lastErr != nil {
 		return nil, lastErr
 	}
-	return nil, fmt.Errorf("no model list endpoint succeeded for %s", base)
+	return nil, fmt.Errorf("no model list endpoint succeeded for %s", request.GetBaseUrl())
 }
 
 func fetchOpenAIModelsAt(client *http.Client, ctx context.Context, request model.Channel, modelsURL string) ([]string, error) {
@@ -260,17 +281,16 @@ func hasOpenAIVersionSuffix(baseURL string) bool {
 
 // refer: https://ai.google.dev/api/models
 func fetchGeminiModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
+	urls, err := modelListURLs(request)
+	if err != nil {
+		return nil, err
+	}
 	allModels := newModelFetchAccumulator(128)
 	pageToken := ""
 	seenPageTokens := make(map[string]struct{})
 
 	for page := 1; page <= maxModelFetchPages; page++ {
-		req, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodGet,
-			request.GetBaseUrl()+"/models",
-			nil,
-		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, urls[0], nil)
 		if err != nil {
 			return nil, err
 		}
@@ -278,7 +298,7 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 		req.Header.Set("X-Goog-Api-Key", request.GetChannelKey().ChannelKey)
 		if pageToken != "" {
 			q := req.URL.Query()
-			q.Add("pageToken", pageToken)
+			q.Set("pageToken", pageToken)
 			req.URL.RawQuery = q.Encode()
 		}
 
@@ -325,27 +345,26 @@ func fetchGeminiModels(client *http.Client, ctx context.Context, request model.C
 
 // refer: https://platform.claude.com/docs
 func fetchAnthropicModels(client *http.Client, ctx context.Context, request model.Channel) ([]string, error) {
+	urls, err := modelListURLs(request)
+	if err != nil {
+		return nil, err
+	}
 	allModels := newModelFetchAccumulator(128)
 	var afterID string
 	seenAfterIDs := make(map[string]struct{})
 	for page := 1; page <= maxModelFetchPages; page++ {
-		req, err := http.NewRequestWithContext(
-			ctx,
-			http.MethodGet,
-			request.GetBaseUrl()+"/models",
-			nil,
-		)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, urls[0], nil)
 		if err != nil {
 			return nil, err
 		}
 		applyDefaultModelRequestHeaders(req, request)
 		req.Header.Set("X-API-Key", request.GetChannelKey().ChannelKey)
 		req.Header.Set("Anthropic-Version", "2023-06-01")
-		q := req.URL.Query()
 		if afterID != "" {
+			q := req.URL.Query()
 			q.Set("after_id", afterID)
+			req.URL.RawQuery = q.Encode()
 		}
-		req.URL.RawQuery = q.Encode()
 
 		resp, err := client.Do(req)
 		if err != nil {

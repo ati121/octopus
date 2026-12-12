@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"slices"
 	"sort"
+	"sync/atomic"
 	"testing"
 
 	"github.com/bestruirui/octopus/internal/model"
@@ -102,6 +103,62 @@ func TestSyncModelsTaskReconcilesModels(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestSyncModelsTaskUsesPersistedModelListPath(t *testing.T) {
+	ctx := setupOutlierTestDB(t)
+	if err := op.InitCache(); err != nil {
+		t.Fatal(err)
+	}
+	const allModels = "/v1/models?kind=all"
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+		requests.Add(1)
+		response.Header().Set("Content-Type", "application/json")
+		switch request.RequestURI {
+		case allModels:
+			_, _ = response.Write([]byte(`{"data":[{"id":"chat"},{"id":"image"}]}`))
+		case "/catalog/unavailable":
+			response.WriteHeader(http.StatusServiceUnavailable)
+		case "/v1/models":
+			_, _ = response.Write([]byte(`{"data":[{"id":"chat"}]}`))
+		default:
+			t.Errorf("unexpected model list request %q", request.RequestURI)
+			http.NotFound(response, request)
+		}
+	}))
+	defer server.Close()
+	channel := &model.Channel{
+		Name: "sync-custom-path", Type: outbound.OutboundTypeOpenAIChat, Enabled: true, AutoSync: true,
+		BaseUrls:      []model.BaseUrl{{URL: server.URL + "/v1"}},
+		ModelListPath: allModels,
+		Keys:          []model.ChannelKey{{Enabled: true, ChannelKey: "model-list-fixture"}},
+	}
+	if err := op.ChannelCreate(channel, ctx); err != nil {
+		t.Fatal(err)
+	}
+	for step, test := range []struct{ path, wantModels string }{
+		{allModels, "chat,image"},
+		{"/catalog/unavailable", "chat,image"},
+		{"", "chat"},
+	} {
+		if step > 0 {
+			if _, err := op.ChannelUpdate(&model.ChannelUpdateRequest{ID: channel.ID, ModelListPath: &test.path}, ctx); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := op.InitCache(); err != nil {
+			t.Fatal(err)
+		}
+		SyncModelsTask()
+		updated, err := op.ChannelGet(channel.ID, ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count := requests.Swap(0); count != 1 || updated.ModelListPath != test.path || updated.Model != test.wantModels {
+			t.Fatalf("path=%q models=%q requests=%d, want %q, %q and one request", updated.ModelListPath, updated.Model, count, test.path, test.wantModels)
+		}
 	}
 }
 

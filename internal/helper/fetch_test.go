@@ -187,6 +187,45 @@ func TestFetchModelsUsesBrowserHeadersAndSummarizesHTMLError(t *testing.T) {
 	}
 }
 
+func TestFetchModelsPreservesCustomPathWhenPaginating(t *testing.T) {
+	for _, test := range []struct {
+		name, header, cursor string
+		kind                 outbound.OutboundType
+		first, last          string
+	}{
+		{"Gemini", "X-Goog-Api-Key", "pageToken", outbound.OutboundTypeGemini,
+			`{"models":[{"name":"models/first"}],"nextPageToken":"a+b"}`, `{"models":[{"name":"models/last"}]}`},
+		{"Anthropic", "X-API-Key", "after_id", outbound.OutboundTypeAnthropic,
+			`{"data":[{"id":"first"}],"has_more":true,"last_id":"a+b"}`, `{"data":[{"id":"last"}]}`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(response http.ResponseWriter, request *http.Request) {
+				query := request.URL.Query()
+				if request.Header.Get(test.header) != "fixture" || request.URL.Path != "/catalog" || query.Get("kind") != "all" {
+					t.Errorf("invalid headers or URL: %s", request.URL)
+				}
+				switch query.Get(test.cursor) {
+				case "":
+					_, _ = response.Write([]byte(test.first))
+				case "a+b":
+					_, _ = response.Write([]byte(test.last))
+				default:
+					t.Errorf("unexpected cursor: %s", request.URL)
+				}
+			}))
+			defer server.Close()
+			models, err := FetchModels(context.Background(), model.Channel{
+				Type: test.kind, BaseUrls: []model.BaseUrl{{URL: server.URL + "/v1"}},
+				Keys:          []model.ChannelKey{{Enabled: true, ChannelKey: "fixture"}},
+				ModelListPath: "/catalog?kind=all",
+			})
+			if err != nil || len(models) != 2 || models[0] != "first" || models[1] != "last" {
+				t.Fatalf("models=%v err=%v", models, err)
+			}
+		})
+	}
+}
+
 func TestFetchGeminiModelsRejectsRepeatedPageToken(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

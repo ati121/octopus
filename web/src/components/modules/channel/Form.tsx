@@ -36,6 +36,7 @@ export interface ChannelFormData {
     proxy_url: string;
     param_override: string;
     endpoint_path: string;
+    model_list_path: string;
     keys: ChannelKeyFormItem[];
     model: string;
     custom_model: string;
@@ -125,6 +126,10 @@ export function ChannelForm({
         }
     }, [formData.match_regex]);
 
+    const modelListPath = formData.model_list_path.trim();
+    const invalidModelListPath = modelListPath !== '' && (
+        !modelListPath.startsWith('/') || modelListPath.startsWith('//') || /[\s#\\]|%(?![\da-f]{2})/i.test(modelListPath)
+    );
     const effectiveKey =
         formData.keys.find((k) => k.enabled && k.channel_key.trim())?.channel_key.trim() || '';
 
@@ -166,6 +171,7 @@ export function ChannelForm({
                 proxy_mode: formData.proxy_mode,
                 proxy_config_id: formData.proxy_mode === 'pool' ? formData.proxy_config_id : null,
                 proxy_url: formData.proxy_mode === 'custom' ? formData.proxy_url.trim() : '',
+                model_list_path: modelListPath,
                 match_regex: formData.match_regex.trim() || null,
                 custom_header: formData.custom_header?.filter((h) => h.header_key.trim()) || [],
             },
@@ -418,7 +424,7 @@ export function ChannelForm({
                         variant="ghost"
                         size="sm"
                         onClick={handleRefreshModels}
-                        disabled={!formData.base_urls?.[0]?.url || !effectiveKey || !!matchRegexError || fetchModel.isPending}
+                        disabled={!formData.base_urls?.[0]?.url || !effectiveKey || !!matchRegexError || invalidModelListPath || fetchModel.isPending}
                         className="h-6 px-2 text-xs text-muted-foreground/50 hover:text-muted-foreground hover:bg-transparent"
                     >
                         <RefreshCw className={`h-3 w-3 mr-1 ${fetchModel.isPending ? 'animate-spin' : ''}`} />
@@ -639,6 +645,26 @@ export function ChannelForm({
                         </div>
 
                         <div className="space-y-2">
+                            <label htmlFor={`${idPrefix}-model-list-path`} className="text-sm font-medium text-card-foreground">
+                                {t('modelListPath')}
+                            </label>
+                            <Input
+                                id={`${idPrefix}-model-list-path`}
+                                type="text"
+                                value={formData.model_list_path}
+                                onChange={(event) => onFormDataChange({ ...formData, model_list_path: event.target.value })}
+                                placeholder={t('modelListPathPlaceholder')}
+                                aria-invalid={invalidModelListPath}
+                                aria-describedby={`${idPrefix}-model-list-path-hint`}
+                                maxLength={2048}
+                                className="rounded-xl"
+                            />
+                            <p id={`${idPrefix}-model-list-path-hint`} className={invalidModelListPath ? 'text-xs text-destructive' : 'text-xs text-muted-foreground'}>
+                                {invalidModelListPath ? t('modelListPathInvalid') : t('modelListPathHint')}
+                            </p>
+                        </div>
+
+                        <div className="space-y-2">
                             <label htmlFor={`${idPrefix}-param-override`} className="text-sm font-medium text-card-foreground">
                                 {t('paramOverride')}
                             </label>
@@ -693,7 +719,7 @@ export function ChannelForm({
                 )}
                 <Button
                     type="submit"
-                    disabled={isPending}
+                    disabled={isPending || invalidModelListPath}
                     className="w-full sm:flex-1 rounded-2xl h-12"
                 >
                     {isPending ? pendingText : submitText}

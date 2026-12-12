@@ -104,6 +104,7 @@ export type Channel = {
     ws_mode: ChannelWSMode;
     param_override?: string | null;
     endpoint_path?: string;
+    model_list_path?: string;
     match_regex?: string | null;
     round_robin: boolean;
     managed: boolean;
@@ -141,6 +142,7 @@ export type CreateChannelRequest = {
     ws_mode?: ChannelWSMode;
     param_override?: string | null;
     endpoint_path?: string;
+    model_list_path?: string;
     match_regex?: string | null;
     round_robin?: boolean;
 };
@@ -168,6 +170,7 @@ export type UpdateChannelRequest = {
     ws_mode?: ChannelWSMode;
     param_override?: string | null;
     endpoint_path?: string;
+    model_list_path?: string;
     match_regex?: string | null;
     round_robin?: boolean;
     // keys diff
@@ -183,6 +186,7 @@ export type FetchModelRequest = {
     proxy_mode?: Exclude<ProxyMode, 'inherit'>;
     proxy_config_id?: number | null;
     proxy_url?: string;
+    model_list_path?: string;
     match_regex?: string | null;
     custom_header?: CustomHeader[];
 };
@@ -212,6 +216,7 @@ export function useChannelList() {
                 base_urls: item.base_urls ?? [],
                 custom_header: item.custom_header ?? [],
                 ws_mode: item.ws_mode ?? 'inherit',
+                model_list_path: item.model_list_path ?? '',
                 keys: item.keys ?? [],
                 model_types: item.model_types ?? {},
                 proxy_mode: item.proxy_mode ?? 'direct',

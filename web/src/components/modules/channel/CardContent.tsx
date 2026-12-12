@@ -47,6 +47,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         proxy_url: channel.proxy_url ?? '',
         param_override: channel.param_override ?? '',
         endpoint_path: channel.endpoint_path ?? '',
+        model_list_path: channel.model_list_path ?? '',
         keys: channel.keys.length > 0
             ? channel.keys.map((k) => ({
                 id: k.id,
@@ -137,6 +138,11 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         const nextEndpointPath = formData.endpoint_path.trim();
         if (nextEndpointPath !== (channel.endpoint_path ?? '')) {
             req.endpoint_path = nextEndpointPath;
+        }
+
+        const nextModelListPath = formData.model_list_path.trim();
+        if (nextModelListPath !== (channel.model_list_path ?? '')) {
+            req.model_list_path = nextModelListPath;
         }
 
         const nextMatchRegex = formData.match_regex.trim();
