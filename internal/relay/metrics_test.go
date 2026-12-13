@@ -29,7 +29,7 @@ func TestLatestUserInputForLog(t *testing.T) {
 	}
 }
 
-func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
+func TestLatestUserInputForLogUsesLastUserMessage(t *testing.T) {
 	textMessage := func(role, text string) transformerModel.Message {
 		return transformerModel.Message{
 			Role:    role,
@@ -49,18 +49,20 @@ func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
 		want     string
 	}{
 		{
-			name: "merges adjacent user messages after prior assistant turn",
+			name: "ignores adjacent context before the latest user message",
 			messages: []transformerModel.Message{
 				textMessage("user", "old question"),
 				textMessage("assistant", "old answer"),
-				textMessage("user", "current question"),
-				textMessage("user", "memory context"),
+				textMessage("user", "[Context from the interrupted assistant response]"),
+				textMessage("user", "gateway metadata"),
+				textMessage(" USER ", "current question"),
 			},
-			want: "current question\n\nmemory context",
+			want: "current question",
 		},
 		{
 			name: "merges visible text blocks and skips image data",
 			messages: []transformerModel.Message{
+				textMessage("user", "memory context"),
 				{
 					Role: "user",
 					Content: transformerModel.MessageContent{MultipleContent: []transformerModel.MessageContentPart{
@@ -69,9 +71,8 @@ func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
 						{Type: "text", Text: stringPtr("details")},
 					}},
 				},
-				textMessage("USER", "memory context"),
 			},
-			want: "question\n\ndetails\n\nmemory context",
+			want: "question\n\ndetails",
 		},
 		{
 			name: "image-only user after an assistant turn does not show older input",
@@ -83,12 +84,12 @@ func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
 			want: "",
 		},
 		{
-			name: "same-turn image attachment keeps preceding text",
+			name: "an image-only message does not borrow adjacent text",
 			messages: []transformerModel.Message{
 				textMessage("user", "current question"),
 				imageMessage,
 			},
-			want: "current question",
+			want: "",
 		},
 		{
 			name: "trailing assistant and tool messages do not hide the last user turn",
@@ -100,12 +101,12 @@ func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
 			want: "current question",
 		},
 		{
-			name: "empty user message does not add a separator",
+			name: "empty user message does not borrow adjacent text",
 			messages: []transformerModel.Message{
-				textMessage("user", ""),
 				textMessage("user", "memory context"),
+				textMessage("user", ""),
 			},
-			want: "memory context",
+			want: "",
 		},
 	}
 
@@ -122,8 +123,10 @@ func TestLatestUserInputForLogCombinesOnlyCurrentTurn(t *testing.T) {
 func TestLatestUserInputForLogKeepsTextLargerThanFormerLimit(t *testing.T) {
 	text := strings.Repeat("a", 20*1024)
 	request := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{
-		{Role: "user", Content: transformerModel.MessageContent{Content: &text}},
-		{Role: "user", Content: transformerModel.MessageContent{Content: stringPtr("latest part")}},
+		{Role: "user", Content: transformerModel.MessageContent{MultipleContent: []transformerModel.MessageContentPart{
+			{Type: "text", Text: &text},
+			{Type: "text", Text: stringPtr("latest part")},
+		}}},
 	}}}
 
 	got, gap := latestUserInputForLog(request)
@@ -152,8 +155,8 @@ func TestLatestUserInputForLogByteBoundary(t *testing.T) {
 	for _, extra := range []int{-1, 0, 1, 2, 37, 40960} {
 		first := strings.Repeat("a", op.RelayLogRequestPreviewMaxBytes-len(tail)-2+extra)
 		request := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{
-			{Role: "user", Content: transformerModel.MessageContent{Content: &first}},
 			{Role: "user", Content: transformerModel.MessageContent{MultipleContent: []transformerModel.MessageContentPart{
+				{Type: "input_text", Text: &first},
 				{Type: "input_text", Text: stringPtr(tail)},
 			}}},
 		}}}
@@ -172,13 +175,13 @@ func TestNewRelayMetricsInitializesRequestPreview(t *testing.T) {
 	text := "current question"
 	context := "memory context"
 	request := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{
-		{Role: "user", Content: transformerModel.MessageContent{Content: &text}},
 		{Role: "user", Content: transformerModel.MessageContent{Content: &context}},
+		{Role: "user", Content: transformerModel.MessageContent{Content: &text}},
 	}}}
 
 	metrics := NewRelayMetrics(0, "test-model", nil, request)
-	if got, want := metrics.RequestPreview, text+"\n\n"+context; got != want {
-		t.Fatalf("request preview = %q, want %q", got, want)
+	if metrics.RequestPreview != text {
+		t.Fatalf("request preview = %q, want %q", metrics.RequestPreview, text)
 	}
 }
 

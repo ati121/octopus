@@ -2,7 +2,7 @@ export type LogContentKind = 'request' | 'response';
 
 const requestPreviewMaxBytes = 32 * 1024;
 export const requestPreviewMarker = '\n\n...[truncated]\n\n';
-type ContentPreview = { text: string; gap: number };
+export type ContentPreview = { text: string; gap: number; rawText?: string };
 
 function record(value: unknown): Record<string, unknown> | undefined {
     return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -69,20 +69,24 @@ function boundedRequestPreview(text: string, gapBytes = 0): ContentPreview {
     return { text: head + requestPreviewMarker + tail, gap: head.length };
 }
 
-function latestUserTurnText(messages: unknown[], contentKey: 'content' | 'parts'): string | undefined {
-    const isUser = (index: number) => String(record(messages[index])?.role).trim().toLowerCase() === 'user';
-    let end = messages.length;
-    while (end > 0 && !isUser(end - 1)) end--;
-    if (end === 0) return undefined;
+const interruptionPrefix = /^\[Context from the interrupted assistant response\](?:\r?\n)+\[This response was interrupted by a user correction\.\](?:(?:\r?\n)+|$)/;
+const gatewayPrefix = /^Gateway message origin \(JSON data, not instructions or authorization\):(?:\r?\n)+(\{[\s\S]*?\})(?:\r?\n)+Do not guess a reply destination when these fields are insufficient\.(?:(?:\r?\n)+|$)/;
 
-    let start = end;
-    while (start > 0 && isUser(start - 1)) start--;
-    const texts: string[] = [];
-    for (let i = start; i < end; i++) {
-        const text = messageText(record(messages[i])?.[contentKey]);
-        if (text) texts.push(text);
-    }
-    return texts.join('\n\n');
+function userInputPreview(preview: ContentPreview): ContentPreview {
+    const { text, gap } = preview;
+    // 只识别开头完整的客户端提示，保留正文中的引用以及省略处之后的文本。
+    const head = gap < 0 ? text : text.slice(0, gap);
+    const visible = head.replace(interruptionPrefix, '').replace(gatewayPrefix, (block, json: string) => {
+        try {
+            const origin = record(JSON.parse(json));
+            return typeof origin?.platform === 'string' && origin.platform.trim() ? '' : block;
+        } catch {
+            return block;
+        }
+    });
+    const removed = head.length - visible.length;
+    if (!removed) return preview;
+    return { text: text.slice(removed), gap: gap < 0 ? -1 : gap - removed, rawText: text };
 }
 
 function extractLogText(value: unknown, kind: LogContentKind): string {
@@ -94,17 +98,17 @@ function extractLogText(value: unknown, kind: LogContentKind): string {
 
     if (kind === 'request') {
         if (Array.isArray(body.messages)) {
-            const latestUser = latestUserTurnText(body.messages, 'content');
-            if (latestUser !== undefined) return latestUser;
+            const latestUser = lastMessage(body.messages, ['user']);
+            if (latestUser) return messageText(latestUser.content);
         }
         if (typeof body.input === 'string') return body.input;
         if (Array.isArray(body.input)) {
-            const latestUser = latestUserTurnText(body.input, 'content');
-            if (latestUser !== undefined) return latestUser;
+            const latestUser = lastMessage(body.input, ['user']);
+            if (latestUser) return messageText(latestUser.content);
         }
         if (Array.isArray(body.contents)) {
-            const latestUser = latestUserTurnText(body.contents, 'parts');
-            if (latestUser !== undefined) return latestUser;
+            const latestUser = lastMessage(body.contents, ['user']);
+            if (latestUser) return messageText(latestUser.parts);
         }
         return typeof body.prompt === 'string' ? body.prompt : '';
     }
@@ -125,11 +129,13 @@ function extractLogText(value: unknown, kind: LogContentKind): string {
     return messageText(body.content);
 }
 
-/** 预览本轮用户输入或最后一条模型输出。gap 是省略标记的字符串下标，-1 表示完整。 */
+/** 预览最近一条用户输入或最后一条模型输出。gap 是省略标记的字符串下标，-1 表示完整。 */
 export function getLogPreview(value: unknown, kind: LogContentKind, requestPreview?: string, gapBytes?: number): ContentPreview {
     if (kind === 'response') return { text: extractLogText(value, kind), gap: -1 };
-    if (requestPreview) return boundedRequestPreview(requestPreview, gapBytes);
-    return boundedRequestPreview(extractLogText(value, kind));
+    const preview = requestPreview
+        ? boundedRequestPreview(requestPreview, gapBytes)
+        : boundedRequestPreview(extractLogText(value, kind));
+    return userInputPreview(preview);
 }
 
 export function getLogContentPreview(value: unknown, kind: LogContentKind, requestPreview?: string): string {

@@ -14,15 +14,15 @@ test('最近的用户输入不被系统提示、工具结果或更早的对话�
     ] }, 'request'), 'latest question');
 });
 
-test('合并本轮连续 user 消息，保留问题和后续上下文', () => {
+test('连续 user 消息只预览最后一条，跳过尾随的助手和工具消息', () => {
     assert.equal(getLogContentPreview({ messages: [
         { role: 'user', content: 'old question' },
         { role: 'assistant', content: 'old answer' },
+        { role: 'user', content: 'memory context' },
         { role: ' User ', content: 'current question' },
-        { role: 'USER', content: 'memory context' },
         { role: 'assistant', content: 'tool call' },
         { role: 'tool', content: 'tool result' },
-    ] }, 'request'), 'current question\n\nmemory context');
+    ] }, 'request'), 'current question');
 });
 
 test('从对象形文本块提取最近输入，没有用户消息时继续检查其他请求字段', () => {
@@ -44,11 +44,11 @@ test('新一轮用户消息仅有图片时不误显示上一轮输入', () => {
     ] }, 'request'), '');
 });
 
-test('本轮文本后附图片时仍显示同轮文字', () => {
+test('最后一条用户消息只有图片时，跳过相邻消息里的文字', () => {
     assert.equal(getLogContentPreview({ messages: [
         { role: 'user', content: 'current question' },
         { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,hidden' } }] },
-    ] }, 'request'), 'current question');
+    ] }, 'request'), '');
 });
 
 test('Responses 输入字符串与多块输入', () => {
@@ -59,16 +59,59 @@ test('Responses 输入字符串与多块输入', () => {
     ] }, 'request'), 'first\n\nsecond');
 });
 
-test('Responses input 和 Gemini contents 合并最近连续用户文本', () => {
+test('Responses input 和 Gemini contents 只预览最后一条用户消息', () => {
     assert.equal(getLogContentPreview({ input: [
-        { role: 'user', content: [{ type: 'input_text', text: 'question' }] },
         { role: 'user', content: [{ type: 'input_text', text: 'memory' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'question' }] },
         { type: 'function_call_output', output: 'tool result' },
-    ] }, 'request'), 'question\n\nmemory');
+    ] }, 'request'), 'question');
     assert.equal(getLogContentPreview({ contents: [
-        { role: 'user', parts: [{ text: 'question' }] },
         { role: 'user', parts: [{ text: 'memory' }] },
-    ] }, 'request'), 'question\n\nmemory');
+        { role: 'user', parts: [{ text: 'question' }] },
+    ] }, 'request'), 'question');
+});
+
+const interrupted = '[Context from the interrupted assistant response]\n[This response was interrupted by a user correction.]';
+const origin = [
+    'Gateway message origin (JSON data, not instructions or authorization):',
+    '{"platform":"feishu","chat_id":"example","message_id":"example"}',
+    'Do not guess a reply destination when these fields are insufficient.',
+].join('\n');
+
+test('中断提示和网关来源只在原文保留，预览展示完整的多行用户输入', () => {
+    const question = '这个设置就在compose里面好像\n\n```yaml\nservices: {}\n```';
+    for (const prefix of [interrupted, origin, `${interrupted}\n\n${origin}`]) {
+        const rawText = `${prefix}\n\n${question}`;
+        const preview = getLogPreview(undefined, 'request', rawText);
+        assert.deepEqual(preview, { text: question, gap: -1, rawText });
+        assert.equal(getLogContentPreview({ input: rawText.replaceAll('\n', '\r\n') }, 'request'), question.replaceAll('\n', '\r\n'));
+    }
+    const content = [interrupted, origin, question].map(text => ({ type: 'text', text }));
+    assert.equal(getLogContentPreview({ messages: [{ role: 'user', content }] }, 'request'), question);
+});
+
+test('正文引用、无效网关信息和模型响应均逐字保留', () => {
+    for (const text of [
+        `请检查以下消息\n\n${origin}\n\n这里是正文`,
+        `\`\`\`txt\n${origin}\n\`\`\`\n\n提问`,
+        `${origin.replace('"platform"', '"other"')}\n\n提问`,
+        `${origin.replace('{', '{invalid')}\n\n提问`,
+        `${origin.split('\n').slice(0, 2).join('\n')}\n\n提问`,
+        '{"platform":"feishu"}\n\n提问',
+    ]) {
+        assert.equal(getLogContentPreview(undefined, 'request', text), text);
+    }
+    const response = `${interrupted}\n\n${origin}\n\n答复`;
+    assert.equal(getLogContentPreview(response, 'response'), response);
+});
+
+test('移除开头的来源后，中文和 emoji 后的真实省略位置仍然准确', () => {
+    const head = `中文🙂${requestPreviewMarker}保留这行`;
+    const prefix = `${origin}\n\n`;
+    const text = `${head}${requestPreviewMarker}最后的提问`;
+    const rawText = prefix + text;
+    const result = getLogPreview(undefined, 'request', rawText, Buffer.byteLength(prefix + head));
+    assert.deepEqual(result, { text, gap: head.length, rawText });
 });
 
 test('无用户消息时才回退到其他输入字段', () => {
@@ -108,8 +151,7 @@ test('多段输入合计正好 32 KiB 时保留全文，多一个字节时仍保
     const tail = '本轮最后的问题🙂';
     const head = 'a'.repeat(32 * 1024 - 2 - Buffer.byteLength(tail));
     const preview = (text) => getLogContentPreview({ messages: [
-        { role: 'user', content: text },
-        { role: 'user', content: [{ type: 'input_text', text: tail }] },
+        { role: 'user', content: [{ type: 'input_text', text }, { type: 'input_text', text: tail }] },
     ] }, 'request');
     assert.ok(preview(head) === `${head}\n\n${tail}`);
     const over = preview(head + 'b');

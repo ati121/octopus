@@ -74,7 +74,7 @@ export interface RelayLog extends LogTiming {
     ftut: number;                // 首个有效输出时间(毫秒)
     use_time: number;            // 总用时(毫秒)
     request_content: string;     // 请求内容
-    request_preview?: string;    // 本轮连续用户输入的有界预览
+    request_preview?: string;    // 最后一条用户消息的有界文本预览
     request_preview_gap?: number; // 省略标记在预览中的 UTF-8 字节偏移
     response_content: string;    // 响应内容
     error: string;               // 错误信息

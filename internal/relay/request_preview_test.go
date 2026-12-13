@@ -77,12 +77,8 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		if !detail.Success || !strings.Contains(detail.RequestContent, `"_truncated":true`) || strings.Contains(detail.RequestContent, question) {
 			t.Fatal("expected a completed log with only the JSON prefix saved")
 		}
-		preview := detail.RequestPreview
-		if detail.RequestPreviewGap <= 0 || detail.RequestPreviewGap != strings.Index(preview, "\n\n...[truncated]\n\n") {
-			t.Fatalf("wrong preview gap at byte %d", detail.RequestPreviewGap)
-		}
-		if !strings.HasPrefix(preview, "# 上下文\n\n") || !strings.HasSuffix(preview, "\n\n"+question) || len(preview) > op.RelayLogRequestPreviewMaxBytes {
-			t.Fatalf("wrong current turn in %d-byte preview", len(preview))
+		if detail.RequestPreview != question || detail.RequestPreviewGap != 0 {
+			t.Fatalf("expected only the latest question, got %d bytes with gap %d", len(detail.RequestPreview), detail.RequestPreviewGap)
 		}
 	})
 	t.Run("WebSocket replay", func(t *testing.T) {

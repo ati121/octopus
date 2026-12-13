@@ -27,7 +27,7 @@ const relayLogRecentMaxSize = 200
 const (
 	relayLogContentMaxBytes        = 32 * 1024
 	relayLogContentPreviewMaxBytes = 5 * 1024
-	// RelayLogRequestPreviewMaxBytes 是每条日志的本轮输入预览上限，包含省略标记。
+	// RelayLogRequestPreviewMaxBytes 是最后一条用户消息的预览上限，包含省略标记。
 	RelayLogRequestPreviewMaxBytes = 32 * 1024
 )
 
@@ -74,7 +74,7 @@ func boundRelayLogContent(relayLog *model.RelayLog) {
 }
 
 // RelayLogRequestPreviewFromParts 接收可重复遍历的文本片段（含分隔符）。先统计字节数，
-// 再只复制要保留的部分，避免长上下文挤掉末尾提问或产生整轮输入的额外副本。
+// 再只复制要保留的部分，避免长上下文挤掉末尾提问或产生整条消息的额外副本。
 // 第二个返回值是实际插入标记的字节偏移，完整输入返回 0。
 func RelayLogRequestPreviewFromParts(parts iter.Seq[string]) (string, int) {
 	size := 0

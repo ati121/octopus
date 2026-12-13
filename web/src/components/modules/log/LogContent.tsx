@@ -6,7 +6,7 @@ import { useTranslations } from 'next-intl';
 import ReactMarkdown, { type Components } from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { toast } from '@/components/common/Toast';
-import { getLogPreview, requestPreviewMarker, textBoundary, type LogContentKind } from './content-preview';
+import { getLogPreview, requestPreviewMarker, textBoundary, type ContentPreview, type LogContentKind } from './content-preview';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -139,9 +139,10 @@ const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }
     );
 });
 
-function RequestPreview({ text, gap }: { text: string; gap: number }) {
+function RequestPreview({ text, gap, rawText = text }: ContentPreview) {
     const t = useTranslations('log.content');
     const [raw, setRaw] = useState(false);
+    const displayedText = raw ? rawText : text;
     return (
         <section className="min-w-0">
             <div className="group/line mb-2 flex items-center gap-2 font-sans text-xs text-muted-foreground">
@@ -149,10 +150,11 @@ function RequestPreview({ text, gap }: { text: string; gap: number }) {
                 <button type="button" className={actionClass} onClick={() => setRaw(!raw)}>
                     {raw ? t('showPreview') : t('showRaw')}
                 </button>
-                <CopyValue value={text} raw label={t('copyPreview')} />
+                {displayedText && <CopyValue value={displayedText} raw label={t(raw ? 'copyRaw' : 'copyPreview')} />}
             </div>
-            {raw && <pre className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">{text}</pre>}
-            {!raw && gap < 0 && <MarkdownPreview text={text} />}
+            {raw && <pre className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">{rawText}</pre>}
+            {!raw && !text && <p className="text-xs text-muted-foreground">{t('noText')}</p>}
+            {!raw && text && gap < 0 && <MarkdownPreview text={text} />}
             {/* 分开渲染，避免前半段未闭合的代码块吞掉末尾提问。 */}
             {!raw && gap >= 0 && (
                 <>
@@ -275,11 +277,12 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
     }, [content]);
 
     const current = parsed?.source === content ? parsed : undefined;
-    const { text: preview, gap } = useMemo(
+    const preview = useMemo(
         () => getLogPreview(current?.value, kind, requestPreview, requestPreviewGapBytes),
         [current, kind, requestPreview, requestPreviewGapBytes],
     );
-    if (!current && !preview) {
+    const hasPreview = Boolean(preview.text || preview.rawText);
+    if (!current && !hasPreview) {
         return <div className="p-4 text-xs text-muted-foreground">{content || isLoading ? t('loading') : fallbackText}</div>;
     }
 
@@ -297,13 +300,13 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
                     {detailsOpen && (current.isJson ? <JsonNode value={current.value} /> : <TextValue text={current.source} plain />)}
                 </div>
             )}
-            {kind === 'request' && preview ? <RequestPreview text={preview} gap={gap} /> : (
+            {kind === 'request' && hasPreview ? <RequestPreview {...preview} /> : (
                 <>
                     <div className="group/line mb-2 flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground">
                         <span>{t(kind === 'request' ? 'latestInput' : 'latestOutput')}</span>
-                        {preview && <CopyValue value={preview} raw />}
+                        {preview.text && <CopyValue value={preview.text} raw />}
                     </div>
-                    {preview ? <div className="text-sm"><TextValue text={preview} plain /></div> : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
+                    {preview.text ? <div className="text-sm"><TextValue text={preview.text} plain /></div> : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
                 </>
             )}
         </div>

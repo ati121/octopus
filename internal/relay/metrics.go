@@ -81,47 +81,33 @@ func latestUserInputForLog(req *transformerModel.InternalLLMRequest) (string, in
 	if req.Compact != nil {
 		messages = req.Compact.Input
 	}
-	isUser := func(i int) bool {
-		return strings.EqualFold(strings.TrimSpace(messages[i].Role), "user")
+	// 客户端可能把上下文作为相邻的 user 消息发送。只取最后一条，即使它只有附件。
+	i := len(messages) - 1
+	for i >= 0 && !strings.EqualFold(strings.TrimSpace(messages[i].Role), "user") {
+		i--
 	}
-	// 跳过尾随的工具调用和结果，仅合并最后一段连续的用户消息。
-	end := len(messages)
-	for end > 0 && !isUser(end-1) {
-		end--
-	}
-	start := end
-	for start > 0 && isUser(start-1) {
-		start--
+	if i < 0 {
+		return "", 0
 	}
 
+	content := &messages[i].Content
 	return op.RelayLogRequestPreviewFromParts(func(yield func(string) bool) {
-		hasText := false
-		write := func(text *string) bool {
-			if text == nil || *text == "" {
-				return true
-			}
-			if hasText && !yield("\n\n") {
-				return false
-			}
-			hasText = true
-			return yield(*text)
+		if content.Content != nil {
+			yield(*content.Content)
+			return
 		}
-		for i := start; i < end; i++ {
-			content := &messages[i].Content
-			if content.Content != nil {
-				if !write(content.Content) {
-					return
-				}
+		hasText := false
+		for _, part := range content.MultipleContent {
+			if part.Text == nil || *part.Text == "" || (part.Type != "text" && part.Type != "input_text" && part.Type != "output_text") {
 				continue
 			}
-			for _, part := range content.MultipleContent {
-				switch part.Type {
-				case "text", "input_text", "output_text":
-					if !write(part.Text) {
-						return
-					}
-				}
+			if hasText && !yield("\n\n") {
+				return
 			}
+			if !yield(*part.Text) {
+				return
+			}
+			hasText = true
 		}
 	})
 }
