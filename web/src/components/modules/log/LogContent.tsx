@@ -3,10 +3,8 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
-import ReactMarkdown, { type Components } from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import { toast } from '@/components/common/Toast';
-import { getLogPreview, requestPreviewMarker, textBoundary, type ContentPreview, type LogContentKind } from './content-preview';
+import { getLogPreview, requestPreviewMarker, textBoundary, type LogContentKind } from './content-preview';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -103,71 +101,6 @@ function CopyValue({ value, raw = false, label }: { value: JsonValue; raw?: bool
     );
 }
 
-const markdownComponents: Components = {
-    h1: ({ children }) => <h1 className="mb-3 mt-5 text-lg font-semibold leading-snug first:mt-0">{children}</h1>,
-    h2: ({ children }) => <h2 className="mb-2 mt-4 text-base font-semibold leading-snug first:mt-0">{children}</h2>,
-    h3: ({ children }) => <h3 className="mb-2 mt-3 text-sm font-semibold leading-snug first:mt-0">{children}</h3>,
-    p: ({ children }) => <p className="my-2 whitespace-pre-wrap leading-relaxed first:mt-0 last:mb-0">{children}</p>,
-    ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-6">{children}</ul>,
-    ol: ({ children, start }) => <ol start={start} className="my-2 list-decimal space-y-1 pl-6">{children}</ol>,
-    li: ({ children }) => <li className="pl-1">{children}</li>,
-    blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-3">{children}</blockquote>,
-    hr: () => <hr className="my-4 border-border" />,
-    a: ({ href, children }) => (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
-            {children}
-        </a>
-    ),
-    img: ({ alt }) => alt ? <span className="italic">[{alt}]</span> : null,
-    table: ({ children }) => (
-        <div className="my-3 max-w-full overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">{children}</table>
-        </div>
-    ),
-    th: ({ children }) => <th className="border border-border bg-muted px-2 py-1 font-semibold">{children}</th>,
-    td: ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
-    pre: ({ children }) => <pre className="my-3 max-w-full overflow-x-auto rounded-lg bg-muted p-3 text-xs leading-relaxed [&>code]:p-0">{children}</pre>,
-    code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.95em]">{children}</code>,
-};
-
-const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }) {
-    return (
-        <div className={`max-w-full font-sans text-sm leading-relaxed [overflow-wrap:anywhere] ${logTextColorClass}`}>
-            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                {text}
-            </ReactMarkdown>
-        </div>
-    );
-});
-
-function RequestPreview({ text, gap, rawText = text }: ContentPreview) {
-    const t = useTranslations('log.content');
-    const [raw, setRaw] = useState(false);
-    const displayedText = raw ? rawText : text;
-    return (
-        <section className="min-w-0">
-            <div className="group/line mb-2 flex items-center gap-2 font-sans text-xs text-muted-foreground">
-                <span className="mr-auto">{t('latestInput')}</span>
-                <button type="button" className={actionClass} onClick={() => setRaw(!raw)}>
-                    {raw ? t('showPreview') : t('showRaw')}
-                </button>
-                {displayedText && <CopyValue value={displayedText} raw label={t(raw ? 'copyRaw' : 'copyPreview')} />}
-            </div>
-            {raw && <pre className={`whitespace-pre-wrap font-mono text-sm leading-relaxed [overflow-wrap:anywhere] ${logTextColorClass}`}>{rawText}</pre>}
-            {!raw && !text && <p className="text-xs text-muted-foreground">{t('noText')}</p>}
-            {!raw && text && gap < 0 && <MarkdownPreview text={text} />}
-            {/* 分开渲染，避免前半段未闭合的代码块吞掉末尾提问。 */}
-            {!raw && gap >= 0 && (
-                <>
-                    <MarkdownPreview text={text.slice(0, gap)} />
-                    <p className="my-4 border-y border-dashed border-border py-2 text-center text-xs text-muted-foreground">{t('inputOmitted')}</p>
-                    <MarkdownPreview text={text.slice(gap + requestPreviewMarker.length)} />
-                </>
-            )}
-        </section>
-    );
-}
-
 const TextValue = memo(function TextValue({ text, plain = false }: { text: string; plain?: boolean }) {
     const t = useTranslations('log.content');
     const [expanded, setExpanded] = useState(plain);
@@ -255,6 +188,7 @@ type LogContentProps = {
 export const LogContent = memo(function LogContent({ content, kind, requestPreview, requestPreviewGapBytes, fallbackText, isLoading }: LogContentProps) {
     const t = useTranslations('log.content');
     const [detailsOpen, setDetailsOpen] = useState(false);
+    const [showRaw, setShowRaw] = useState(false);
     const [parsed, setParsed] = useState<ParsedContent>();
 
     useEffect(() => {
@@ -278,19 +212,25 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
     }, [content]);
 
     const current = parsed?.source === content ? parsed : undefined;
-    const preview = useMemo(
+    const { text, gap, rawText } = useMemo(
         () => getLogPreview(current?.value, kind, requestPreview, requestPreviewGapBytes),
         [current, kind, requestPreview, requestPreviewGapBytes],
     );
-    const hasPreview = Boolean(preview.text || preview.rawText);
-    if (!current && !hasPreview) {
+    if (!current && !text && !rawText) {
         return <div className="p-4 text-xs text-muted-foreground">{content || isLoading ? t('loading') : fallbackText}</div>;
     }
+
+    const canToggle = rawText !== undefined || gap >= 0;
+    const value = showRaw ? rawText ?? text : text;
+    // 只在预览中替换实际省略位置，复制时保留日志里的标记。
+    const displayedText = !showRaw && gap >= 0
+        ? `${text.slice(0, gap)}\n\n[${t('inputOmitted')}]\n\n${text.slice(gap + requestPreviewMarker.length)}`
+        : value;
 
     return (
         <div className="min-w-0 p-4 [contain:layout_paint]">
             {current && (
-                <div className="mb-3 border-b border-border pb-3">
+                <>
                     <div className="group/line flex items-center justify-between gap-2 text-xs">
                         <button type="button" className="flex items-center gap-1 py-1" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}>
                             {detailsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
@@ -299,17 +239,20 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
                         <CopyValue value={current.source} raw />
                     </div>
                     {detailsOpen && (current.isJson ? <JsonNode value={current.value} /> : <TextValue text={current.source} plain />)}
-                </div>
-            )}
-            {kind === 'request' && hasPreview ? <RequestPreview {...preview} /> : (
-                <>
-                    <div className="group/line mb-2 flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground">
-                        <span>{t(kind === 'request' ? 'latestInput' : 'latestOutput')}</span>
-                        {preview.text && <CopyValue value={preview.text} raw />}
-                    </div>
-                    {preview.text ? <div className="text-sm"><TextValue text={preview.text} plain /></div> : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
                 </>
             )}
+            <div className={`group/line mb-2 flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground${current ? ' mt-3 border-t border-border pt-3' : ''}`}>
+                <span>{t(kind === 'request' ? 'latestInput' : 'latestOutput')}</span>
+                {canToggle && (
+                    <button type="button" className={`ml-auto ${actionClass}`} onClick={() => setShowRaw(!showRaw)}>
+                        {showRaw ? t('showPreview') : t('showRaw')}
+                    </button>
+                )}
+                {value && <CopyValue value={value} raw label={canToggle ? t(showRaw ? 'copyRaw' : 'copyPreview') : undefined} />}
+            </div>
+            {displayedText ? (
+                <div className="text-sm"><TextValue key={showRaw ? 'raw' : 'preview'} text={displayedText} plain /></div>
+            ) : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
         </div>
     );
 });
