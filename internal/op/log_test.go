@@ -1,7 +1,10 @@
 package op
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -21,6 +24,35 @@ func resetRelayLogStateForTest() {
 	relayLogStreamTokensLock.Lock()
 	relayLogStreamTokens = make(map[string]time.Time)
 	relayLogStreamTokensLock.Unlock()
+}
+
+func TestRelayLogAddBoundsLargeContentAsJSON(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+
+	largeContent := strings.Repeat("x", 128*1024)
+	if err := RelayLogAdd(context.Background(), model.RelayLog{
+		RequestContent:  largeContent,
+		ResponseContent: largeContent,
+	}); err != nil {
+		t.Fatalf("add relay log: %v", err)
+	}
+
+	relayLogRecentLock.RLock()
+	got := relayLogRecent[0]
+	relayLogRecentLock.RUnlock()
+	for _, content := range []string{got.RequestContent, got.ResponseContent} {
+		if len(content) > relayLogContentMaxBytes {
+			t.Fatalf("retained log content is %d bytes, limit is %d", len(content), relayLogContentMaxBytes)
+		}
+		var value relayLogTruncatedContent
+		if err := json.Unmarshal([]byte(content), &value); err != nil {
+			t.Fatalf("truncated log content is not valid JSON: %v", err)
+		}
+		if !value.Truncated || value.OriginalBytes != len(largeContent) || value.Preview == "" {
+			t.Fatalf("unexpected truncated content metadata: %+v", value)
+		}
+	}
 }
 
 func TestFillRelayLogProtocolsCoversOrdinaryChannelsAndAttempts(t *testing.T) {

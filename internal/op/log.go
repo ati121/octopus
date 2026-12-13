@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strings"
 	"sync"
@@ -19,6 +20,48 @@ import (
 // grow without bound.  Keep at most relayLogRecentMaxSize completed records
 // while retaining all active requests until they finish.
 const relayLogRecentMaxSize = 200
+
+const (
+	relayLogContentMaxBytes        = 32 * 1024
+	relayLogContentPreviewMaxBytes = 5 * 1024
+)
+
+type relayLogTruncatedContent struct {
+	Truncated     bool   `json:"_truncated"`
+	OriginalBytes int    `json:"_original_bytes"`
+	Preview       string `json:"_preview"`
+}
+
+func RelayLogContentFromBytes(content []byte) string {
+	if len(content) <= relayLogContentMaxBytes {
+		return string(content)
+	}
+	return marshalTruncatedRelayLogContent(len(content), string(content[:relayLogContentPreviewMaxBytes]))
+}
+
+func RelayLogContentBounded(content string) string {
+	if len(content) <= relayLogContentMaxBytes {
+		return strings.Clone(content)
+	}
+	return marshalTruncatedRelayLogContent(len(content), content[:relayLogContentPreviewMaxBytes])
+}
+
+func marshalTruncatedRelayLogContent(originalBytes int, preview string) string {
+	content, err := json.Marshal(relayLogTruncatedContent{
+		Truncated:     true,
+		OriginalBytes: originalBytes,
+		Preview:       preview,
+	})
+	if err != nil {
+		return `{"_truncated":true}`
+	}
+	return string(content)
+}
+
+func boundRelayLogContent(relayLog *model.RelayLog) {
+	relayLog.RequestContent = RelayLogContentBounded(relayLog.RequestContent)
+	relayLog.ResponseContent = RelayLogContentBounded(relayLog.ResponseContent)
+}
 
 var (
 	relayLogRecent     = make([]model.RelayLog, 0, relayLogRecentMaxSize)
@@ -242,6 +285,7 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 	if relayLog.ID == 0 {
 		relayLog.ID = snowflake.GenerateID()
 	}
+	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
 	relayLog.Processing = false
 	appendRelayLogRecent(relayLog)
@@ -253,6 +297,7 @@ func RelayLogStart(relayLog model.RelayLog) int64 {
 	if relayLog.ID == 0 {
 		relayLog.ID = snowflake.GenerateID()
 	}
+	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
 	relayLog.Processing = true
 
@@ -268,6 +313,7 @@ func RelayLogUpdate(ctx context.Context, relayLog model.RelayLog) error {
 	if relayLog.ID == 0 {
 		return RelayLogAdd(ctx, relayLog)
 	}
+	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
 	relayLog.Processing = false
 	relayLogInFlightLock.Lock()
@@ -284,6 +330,7 @@ func RelayLogProgress(relayLog model.RelayLog) {
 	if relayLog.ID == 0 {
 		return
 	}
+	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
 	relayLog.Processing = true
 	relayLogInFlightLock.Lock()

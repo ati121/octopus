@@ -363,21 +363,25 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.WSExecMode = m.WSExecMode
 	relayLog.WSRecovery = m.WSRecovery
 
-	// 请求内容：优先原始请求体，保留 provider 专有字段（如 Anthropic cache_control）
+	// 请求日志保留有界的原始正文前缀，实际转发仍使用完整请求。
 	if len(m.RawRequest) > 0 {
-		relayLog.RequestContent = string(m.RawRequest)
+		relayLog.RequestContent = op.RelayLogContentFromBytes(m.RawRequest)
 	} else if m.InternalRequest != nil {
-		if reqJSON, jsonErr := json.Marshal(m.InternalRequest); jsonErr == nil {
-			relayLog.RequestContent = string(reqJSON)
+		requestSummary := struct {
+			Model string `json:"model,omitempty"`
+			Note  string `json:"note"`
+		}{
+			Model: truncateRelayLogText(m.InternalRequest.Model, 256, nil),
+			Note:  "request body unavailable",
+		}
+		if reqJSON, jsonErr := json.Marshal(requestSummary); jsonErr == nil {
+			relayLog.RequestContent = op.RelayLogContentBounded(string(reqJSON))
 		}
 	}
 
 	// 响应内容
 	if m.InternalResponse != nil {
-		respForLog := m.filterResponseForLog(m.InternalResponse)
-		if respJSON, jsonErr := json.Marshal(respForLog); jsonErr == nil {
-			relayLog.ResponseContent = string(respJSON)
-		}
+		relayLog.ResponseContent = m.responseContentForLog(m.InternalResponse)
 	}
 
 	setRelayLogOutcome(ctx, &relayLog, success, err)
@@ -425,45 +429,207 @@ func wsRecoveryPtr(value model.RelayLogWSRecovery) *model.RelayLogWSRecovery {
 	return &value
 }
 
-// filterResponseForLog 只在日志副本中省略图片和音频数据，保留转发响应。
-func (m *RelayMetrics) filterResponseForLog(resp *transformerModel.InternalLLMResponse) *transformerModel.InternalLLMResponse {
+type relayResponseLog struct {
+	ID          string                   `json:"id,omitempty"`
+	Object      string                   `json:"object,omitempty"`
+	Created     int64                    `json:"created,omitempty"`
+	Model       string                   `json:"model,omitempty"`
+	RequestType string                   `json:"request_type,omitempty"`
+	APIFormat   string                   `json:"api_format,omitempty"`
+	Usage       *transformerModel.Usage  `json:"usage,omitempty"`
+	Choices     []relayResponseChoiceLog `json:"choices,omitempty"`
+	Truncated   bool                     `json:"_log_truncated,omitempty"`
+	Note        string                   `json:"_log_note,omitempty"`
+}
+
+type relayResponseChoiceLog struct {
+	Index        int                      `json:"index"`
+	Message      *relayResponseMessageLog `json:"message,omitempty"`
+	Delta        *relayResponseMessageLog `json:"delta,omitempty"`
+	FinishReason *string                  `json:"finish_reason,omitempty"`
+}
+
+type relayResponseMessageLog struct {
+	Role             string                     `json:"role,omitempty"`
+	Content          any                        `json:"content,omitempty"`
+	Refusal          string                     `json:"refusal,omitempty"`
+	Reasoning        string                     `json:"reasoning,omitempty"`
+	ReasoningContent string                     `json:"reasoning_content,omitempty"`
+	ToolCalls        []relayResponseToolCallLog `json:"tool_calls,omitempty"`
+}
+
+type relayResponseToolCallLog struct {
+	ID       string `json:"id,omitempty"`
+	Type     string `json:"type,omitempty"`
+	Function struct {
+		Name      string `json:"name,omitempty"`
+		Arguments string `json:"arguments,omitempty"`
+	} `json:"function,omitempty"`
+	Custom *relayResponseCustomToolCallLog `json:"response_custom_tool_call,omitempty"`
+}
+
+type relayResponseCustomToolCallLog struct {
+	CallID string `json:"call_id,omitempty"`
+	Name   string `json:"name,omitempty"`
+	Input  string `json:"input,omitempty"`
+}
+
+type relayResponseContentPartLog struct {
+	Type string `json:"type"`
+	Text string `json:"text,omitempty"`
+}
+
+// responseContentForLog creates a bounded log copy before JSON encoding. The
+// original response remains untouched for forwarding and usage accounting.
+func (m *RelayMetrics) responseContentForLog(resp *transformerModel.InternalLLMResponse) string {
 	if resp == nil {
+		return ""
+	}
+
+	response := &resp.Response
+	truncated := false
+	logResponse := relayResponseLog{
+		ID:          truncateRelayLogText(response.ID, 256, &truncated),
+		Object:      truncateRelayLogText(response.Object, 128, &truncated),
+		Created:     response.Created,
+		Model:       truncateRelayLogText(response.Model, 256, &truncated),
+		RequestType: string(response.RequestType),
+		APIFormat:   string(response.APIFormat),
+		Usage:       response.Usage,
+	}
+	choices := response.Choices
+	if len(choices) > 1 {
+		choices = choices[len(choices)-1:]
+		truncated = true
+	}
+	if len(choices) > 0 {
+		logResponse.Choices = make([]relayResponseChoiceLog, len(choices))
+		for i, choice := range choices {
+			logResponse.Choices[i] = relayResponseChoiceLog{
+				Index:        choice.Index,
+				Message:      responseMessageForLog(choice.Message, &truncated),
+				Delta:        responseMessageForLog(choice.Delta, &truncated),
+				FinishReason: truncateRelayLogStringPointer(choice.FinishReason, 128, &truncated),
+			}
+		}
+	}
+	if hasNonChatResponsePayload(response) {
+		truncated = true
+	}
+	logResponse.Truncated = truncated
+	if truncated {
+		logResponse.Note = "long text, media, or non-text response data was shortened or omitted for log storage"
+	}
+	content, err := json.Marshal(logResponse)
+	if err != nil {
+		return ""
+	}
+	return op.RelayLogContentBounded(string(content))
+}
+
+func responseMessageForLog(message *transformerModel.Message, truncated *bool) *relayResponseMessageLog {
+	if message == nil {
 		return nil
 	}
+	return &relayResponseMessageLog{
+		Role:             truncateRelayLogText(message.Role, 128, truncated),
+		Content:          responseContentValueForLog(message.Content, truncated),
+		Refusal:          truncateRelayLogText(message.Refusal, 2048, truncated),
+		Reasoning:        truncateRelayLogStringPointerValue(message.Reasoning, 4096, truncated),
+		ReasoningContent: truncateRelayLogStringPointerValue(message.ReasoningContent, 4096, truncated),
+		ToolCalls:        responseToolCallsForLog(message.ToolCalls, truncated),
+	}
+}
 
-	filterMsg := func(msg *transformerModel.Message) *transformerModel.Message {
-		if msg == nil {
-			return nil
+func responseContentValueForLog(content transformerModel.MessageContent, truncated *bool) any {
+	if content.Content != nil {
+		return truncateRelayLogText(*content.Content, 8192, truncated)
+	}
+	parts := content.MultipleContent
+	if len(parts) > 8 {
+		parts = parts[:8]
+		*truncated = true
+	}
+	if len(parts) == 0 {
+		return nil
+	}
+	result := make([]relayResponseContentPartLog, len(parts))
+	for i, part := range parts {
+		result[i].Type = truncateRelayLogText(part.Type, 64, truncated)
+		if part.Type == "text" || part.Type == "input_text" || part.Type == "output_text" {
+			result[i].Text = truncateRelayLogStringPointerValue(part.Text, 1024, truncated)
+		} else {
+			*truncated = true
 		}
-		c := *msg
-		if len(c.Content.MultipleContent) > 0 {
-			parts := make([]transformerModel.MessageContentPart, 0, len(c.Content.MultipleContent))
-			for _, p := range c.Content.MultipleContent {
-				if p.Type == "image_url" && p.ImageURL != nil {
-					parts = append(parts, transformerModel.MessageContentPart{
-						Type:     "image_url",
-						ImageURL: &transformerModel.ImageURL{URL: "[image data omitted for storage]"},
-					})
-				} else {
-					parts = append(parts, p)
-				}
+	}
+	return result
+}
+
+func responseToolCallsForLog(calls []transformerModel.ToolCall, truncated *bool) []relayResponseToolCallLog {
+	if len(calls) > 4 {
+		calls = calls[:4]
+		*truncated = true
+	}
+	if len(calls) == 0 {
+		return nil
+	}
+	result := make([]relayResponseToolCallLog, len(calls))
+	for i, call := range calls {
+		result[i].ID = truncateRelayLogText(call.ID, 256, truncated)
+		result[i].Type = truncateRelayLogText(call.Type, 64, truncated)
+		result[i].Function.Name = truncateRelayLogText(call.Function.Name, 256, truncated)
+		result[i].Function.Arguments = truncateRelayLogText(call.Function.Arguments, 2048, truncated)
+		if call.ResponseCustomToolCall != nil {
+			result[i].Custom = &relayResponseCustomToolCallLog{
+				CallID: truncateRelayLogText(call.ResponseCustomToolCall.CallID, 256, truncated),
+				Name:   truncateRelayLogText(call.ResponseCustomToolCall.Name, 256, truncated),
+				Input:  truncateRelayLogText(call.ResponseCustomToolCall.Input, 2048, truncated),
 			}
-			c.Content = transformerModel.MessageContent{Content: c.Content.Content, MultipleContent: parts}
+			*truncated = true
 		}
-		if c.Audio != nil && c.Audio.Data != "" {
-			a := *c.Audio
-			a.Data = "[audio data omitted for storage]"
-			c.Audio = &a
+		if call.TransformerMetadata != nil {
+			*truncated = true
 		}
-		return &c
 	}
+	return result
+}
 
-	filtered := *resp
-	filtered.Choices = make([]transformerModel.Choice, len(resp.Choices))
-	for i, choice := range resp.Choices {
-		filtered.Choices[i] = choice
-		filtered.Choices[i].Message = filterMsg(choice.Message)
-		filtered.Choices[i].Delta = filterMsg(choice.Delta)
+func hasNonChatResponsePayload(response *transformerModel.Response) bool {
+	return response.Embedding != nil || response.Rerank != nil || response.SystemOne != nil || response.Image != nil ||
+		response.Video != nil || response.Compact != nil || response.Completion != nil || response.Speech != nil ||
+		response.Transcription != nil || response.SpeechStreamEvent != nil || response.TranscriptionStreamEvent != nil ||
+		response.Moderation != nil || response.AlphaSearch != nil || response.Decisions != nil
+}
+
+func truncateRelayLogStringPointer(value *string, limit int, truncated *bool) *string {
+	if value == nil {
+		return nil
 	}
+	filtered := truncateRelayLogText(*value, limit, truncated)
 	return &filtered
+}
+
+func truncateRelayLogStringPointerValue(value *string, limit int, truncated *bool) string {
+	if value == nil {
+		return ""
+	}
+	return truncateRelayLogText(*value, limit, truncated)
+}
+
+func truncateRelayLogText(value string, limit int, truncated *bool) string {
+	if len(value) <= limit {
+		return value
+	}
+	if truncated != nil {
+		*truncated = true
+	}
+	const suffix = "...[truncated]"
+	maxContentBytes := limit - len(suffix)
+	if maxContentBytes < 0 {
+		maxContentBytes = 0
+	}
+	for maxContentBytes > 0 && maxContentBytes < len(value) && value[maxContentBytes]&0xC0 == 0x80 {
+		maxContentBytes--
+	}
+	return value[:maxContentBytes] + suffix
 }

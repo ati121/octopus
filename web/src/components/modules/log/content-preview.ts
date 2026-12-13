@@ -32,6 +32,7 @@ export function getLogContentPreview(value: unknown, kind: LogContentKind): stri
     if (typeof value === 'string') return value;
     const body = record(value);
     if (!body) return '';
+    if (body._truncated === true && typeof body._preview === 'string') return body._preview;
 
     if (kind === 'request') {
         if (Array.isArray(body.messages)) {

@@ -76,9 +76,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		return
 	}
 	requestModel := native.Model
-	var jsonPayload map[string]any
-	if !isMultipart {
-		_ = json.Unmarshal(imageBody, &jsonPayload)
+	imagePrompt := ""
+	if native.Image != nil {
+		imagePrompt = native.Image.Prompt
 	}
 
 	// supported_models 校验（复用 APIKeyAuth 注入，支持白名单和黑名单）。
@@ -103,7 +103,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	// 初始化 Metrics（Images 独立，避免 b64_json 内存膨胀）
 	metrics := newImagesRelayMetrics(apiKeyID, requestModel)
-	metrics.RequestContent = buildImagesRequestContentForLog(isMultipart, bc, jsonPayload)
+	metrics.RequestContent = buildImagesRequestContentForLog(isMultipart, requestModel, imagePrompt, contentType, bc)
 	metrics.StartLog()
 
 	var lastErr error
@@ -393,19 +393,30 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, success bool, err erro
 	}
 }
 
-func buildImagesRequestContentForLog(isMultipart bool, bc *bodycache.BodyCache, jsonPayload map[string]any) string {
+func buildImagesRequestContentForLog(isMultipart bool, modelName, prompt, contentType string, bc *bodycache.BodyCache) string {
 	if isMultipart {
-		// multipart 可能包含图片文件，避免把原始内容保存在日志内存中。
-		return fmt.Sprintf(`{"content_type":"multipart/form-data","size_bytes":%d,"note":"multipart request content omitted for storage"}`, bc.Size())
+		contentType = "multipart/form-data"
+	} else if strings.TrimSpace(contentType) == "" {
+		contentType = "application/json"
 	}
-	if jsonPayload == nil {
-		return ""
+	type requestForLog struct {
+		Model       string `json:"model,omitempty"`
+		Prompt      string `json:"prompt,omitempty"`
+		ContentType string `json:"content_type"`
+		SizeBytes   int64  `json:"size_bytes"`
+		Note        string `json:"note"`
 	}
-	b, err := json.Marshal(jsonPayload)
+	b, err := json.Marshal(requestForLog{
+		Model:       truncateRelayLogText(modelName, 256, nil),
+		Prompt:      truncateRelayLogText(prompt, 4096, nil),
+		ContentType: truncateRelayLogText(contentType, 256, nil),
+		SizeBytes:   bc.Size(),
+		Note:        "image request content omitted for storage",
+	})
 	if err != nil {
 		return ""
 	}
-	return truncateString(string(b), 8*1024)
+	return string(b)
 }
 
 func buildImagesResponseContentForLog(stream bool, upstreamCT string, usage *imagesUsage) string {
@@ -430,16 +441,6 @@ func buildImagesResponseContentForLog(stream bool, upstreamCT string, usage *ima
 		return ""
 	}
 	return string(b)
-}
-
-func truncateString(s string, max int) string {
-	if max <= 0 {
-		return ""
-	}
-	if len(s) <= max {
-		return s
-	}
-	return s[:max] + "...(truncated)"
 }
 
 func imagesAttempt(

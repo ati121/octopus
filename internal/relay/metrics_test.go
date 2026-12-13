@@ -1,10 +1,46 @@
 package relay
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 
 	transformerModel "github.com/bestruirui/octopus/internal/transformer/model"
 )
+
+func TestRelayMetricsResponseLogBoundsLargeText(t *testing.T) {
+	responseText := strings.Repeat("response text ", 16*1024)
+	response := &transformerModel.InternalLLMResponse{Response: transformerModel.Response{
+		Model: "test-model",
+		Choices: []transformerModel.Choice{{Message: &transformerModel.Message{
+			Role:    "assistant",
+			Content: transformerModel.MessageContent{Content: &responseText},
+		}}},
+	}}
+
+	metrics := &RelayMetrics{}
+	content := metrics.responseContentForLog(response)
+	if len(content) > 32*1024 {
+		t.Fatalf("response log is %d bytes, want at most %d", len(content), 32*1024)
+	}
+	var logged struct {
+		Truncated bool `json:"_log_truncated"`
+		Choices   []struct {
+			Message struct {
+				Content string `json:"content"`
+			} `json:"message"`
+		} `json:"choices"`
+	}
+	if err := json.Unmarshal([]byte(content), &logged); err != nil {
+		t.Fatalf("response log is not valid JSON: %v", err)
+	}
+	if !logged.Truncated || len(logged.Choices) != 1 || len(logged.Choices[0].Message.Content) >= len(responseText) {
+		t.Fatalf("response log was not shortened as expected: %+v", logged)
+	}
+	if len(*response.Choices[0].Message.Content.Content) != len(responseText) {
+		t.Fatal("building the log snapshot modified the response used by the relay")
+	}
+}
 
 // 缺失 usage 时保留未知用量，不把媒体编码或 JSON 当作模型输入估算。
 func TestSetInternalResponseLeavesMissingUsageUnknown(t *testing.T) {

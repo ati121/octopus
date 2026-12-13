@@ -61,6 +61,14 @@ test('无对话文本的数据保留在详情中，摘要不倾倒整个对象',
     assert.equal(getLogContentPreview({ prompt: 'draw a cat' }, 'request'), 'draw a cat');
 });
 
+test('请求正文被限制时显示受限正文的预览', () => {
+    assert.equal(getLogContentPreview({
+        _truncated: true,
+        _original_bytes: 100000,
+        _preview: '{"model":"gpt-4o",',
+    }, 'request'), '{"model":"gpt-4o",');
+});
+
 test('分页接缝保留完整 Unicode 与全部文本，包含末页', () => {
     const original = 'a'.repeat(7999) + '🙂' + 'b'.repeat(7999) + '🙂END';
     const pages = Array.from({ length: Math.ceil(original.length / 8000) }, (_, page) => original.slice(

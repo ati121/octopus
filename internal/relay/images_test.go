@@ -2,12 +2,38 @@ package relay
 
 import (
 	"context"
+	"encoding/json"
+	"io"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/relay/bodycache"
 )
+
+func TestBuildImagesRequestContentForLogOmitsInlineImageData(t *testing.T) {
+	imageData := strings.Repeat("a", 4096)
+	requestBody := `{"prompt":"draw a small boat","image":"data:image/png;base64,` + imageData + `"}`
+	cache, err := bodycache.New(io.NopCloser(strings.NewReader(requestBody)))
+	if err != nil {
+		t.Fatalf("cache images body: %v", err)
+	}
+	defer cache.Close()
+
+	content := buildImagesRequestContentForLog(false, "gpt-image-2", "draw a small boat", "application/json", cache)
+	var logged map[string]any
+	if err := json.Unmarshal([]byte(content), &logged); err != nil {
+		t.Fatalf("image request log is not valid JSON: %v", err)
+	}
+	if logged["model"] != "gpt-image-2" || logged["prompt"] != "draw a small boat" || logged["size_bytes"] != float64(len(requestBody)) {
+		t.Fatalf("image request summary is missing expected fields: %+v", logged)
+	}
+	if strings.Contains(content, imageData) {
+		t.Fatal("image request log contains inline image data")
+	}
+}
 
 func TestImagesRelayMetricsLogLifecycle(t *testing.T) {
 	events := op.RelayLogSubscribe()
