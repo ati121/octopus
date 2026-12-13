@@ -14,6 +14,7 @@ const ITEMS_PER_PAGE = 25;
 const TEXT_PER_PAGE = 8000;
 const TEXT_PREVIEW_LENGTH = 100;
 const CONTENT_PARSE_DELAY = 320;
+const logTextColorClass = 'text-blue-600 dark:text-blue-300';
 const actionClass = 'rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground focus-visible:outline-2 disabled:opacity-40';
 
 type ParsedContent = {
@@ -110,14 +111,14 @@ const markdownComponents: Components = {
     ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-6">{children}</ul>,
     ol: ({ children, start }) => <ol start={start} className="my-2 list-decimal space-y-1 pl-6">{children}</ol>,
     li: ({ children }) => <li className="pl-1">{children}</li>,
-    blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-3 text-muted-foreground">{children}</blockquote>,
+    blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-3">{children}</blockquote>,
     hr: () => <hr className="my-4 border-border" />,
     a: ({ href, children }) => (
-        <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+        <a href={href} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2">
             {children}
         </a>
     ),
-    img: ({ alt }) => alt ? <span className="italic text-muted-foreground">[{alt}]</span> : null,
+    img: ({ alt }) => alt ? <span className="italic">[{alt}]</span> : null,
     table: ({ children }) => (
         <div className="my-3 max-w-full overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">{children}</table>
@@ -131,7 +132,7 @@ const markdownComponents: Components = {
 
 const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }) {
     return (
-        <div className="max-w-full font-sans text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
+        <div className={`max-w-full font-sans text-sm leading-relaxed [overflow-wrap:anywhere] ${logTextColorClass}`}>
             <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                 {text}
             </ReactMarkdown>
@@ -152,7 +153,7 @@ function RequestPreview({ text, gap, rawText = text }: ContentPreview) {
                 </button>
                 {displayedText && <CopyValue value={displayedText} raw label={t(raw ? 'copyRaw' : 'copyPreview')} />}
             </div>
-            {raw && <pre className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">{rawText}</pre>}
+            {raw && <pre className={`whitespace-pre-wrap font-mono text-sm leading-relaxed [overflow-wrap:anywhere] ${logTextColorClass}`}>{rawText}</pre>}
             {!raw && !text && <p className="text-xs text-muted-foreground">{t('noText')}</p>}
             {!raw && text && gap < 0 && <MarkdownPreview text={text} />}
             {/* 分开渲染，避免前半段未闭合的代码块吞掉末尾提问。 */}
@@ -177,19 +178,19 @@ const TextValue = memo(function TextValue({ text, plain = false }: { text: strin
     const start = textBoundary(text, page * TEXT_PER_PAGE);
     const end = textBoundary(text, Math.min(text.length, (page + 1) * TEXT_PER_PAGE));
 
-    if (!long) return <span className="whitespace-pre-wrap break-all text-blue-600 dark:text-blue-300">{plain ? text : JSON.stringify(text)}</span>;
+    if (!long) return <span className={`whitespace-pre-wrap break-all ${logTextColorClass}`}>{plain ? text : JSON.stringify(text)}</span>;
 
     return (
         <div className="min-w-0 flex-1">
             {!plain && (
-                <button type="button" className="max-w-full text-left text-blue-600 dark:text-blue-300 break-all" aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+                <button type="button" className={`max-w-full text-left break-all ${logTextColorClass}`} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
                     {expanded ? t('collapseText') : `${JSON.stringify(text.slice(0, textBoundary(text, TEXT_PREVIEW_LENGTH)))}… ${t('expandText')}`}
                 </button>
             )}
             {expanded && (
                 <div className="min-w-0">
                     <ContentPager page={page} pages={pages} onChange={setPage} />
-                    <pre className="m-0 whitespace-pre-wrap break-all font-mono leading-relaxed text-blue-600 dark:text-blue-300">{text.slice(start, end)}</pre>
+                    <pre className={`m-0 whitespace-pre-wrap break-all font-mono leading-relaxed ${logTextColorClass}`}>{text.slice(start, end)}</pre>
                 </div>
             )}
         </div>
