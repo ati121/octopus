@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/model"
@@ -31,6 +32,7 @@ type RelayMetrics struct {
 	RawRequest       []byte
 	InternalRequest  *transformerModel.InternalLLMRequest
 	InternalResponse *transformerModel.InternalLLMResponse
+	RequestPreview   string
 
 	// 统计指标
 	ActualModel string
@@ -54,6 +56,7 @@ func (m *RelayMetrics) StartLog() {
 		StartTimeMs:      m.StartTime.UnixMilli(),
 		RequestModelName: m.RequestModel,
 		ActualModelName:  m.RequestModel,
+		RequestPreview:   m.RequestPreview,
 	})
 }
 
@@ -65,6 +68,66 @@ func NewRelayMetrics(apiKeyID int, requestModel string, rawBody []byte, req *tra
 		RawRequest:      rawBody,
 		InternalRequest: req,
 	}
+}
+
+const relayLogRequestPreviewMaxBytes = 4 * 1024
+
+func latestUserInputForLog(req *transformerModel.InternalLLMRequest) string {
+	if req == nil {
+		return ""
+	}
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		message := req.Messages[i]
+		if !strings.EqualFold(strings.TrimSpace(message.Role), "user") {
+			continue
+		}
+		if message.Content.Content != nil {
+			return boundedRequestPreview(*message.Content.Content)
+		}
+
+		var preview strings.Builder
+		for _, part := range message.Content.MultipleContent {
+			if part.Text == nil || (part.Type != "text" && part.Type != "input_text" && part.Type != "output_text") {
+				continue
+			}
+			if preview.Len() > 0 {
+				if preview.Len()+2 >= relayLogRequestPreviewMaxBytes {
+					break
+				}
+				preview.WriteString("\n\n")
+			}
+			if appendBoundedRequestPreview(&preview, *part.Text) {
+				break
+			}
+		}
+		return preview.String()
+	}
+	return ""
+}
+
+func boundedRequestPreview(text string) string {
+	var preview strings.Builder
+	appendBoundedRequestPreview(&preview, text)
+	return preview.String()
+}
+
+func appendBoundedRequestPreview(preview *strings.Builder, text string) bool {
+	remaining := relayLogRequestPreviewMaxBytes - preview.Len()
+	const suffix = "...[truncated]"
+	if len(text) <= remaining {
+		preview.WriteString(text)
+		return false
+	}
+	if remaining <= len(suffix) {
+		return true
+	}
+	contentEnd := remaining - len(suffix)
+	for contentEnd > 0 && contentEnd < len(text) && !utf8.RuneStart(text[contentEnd]) {
+		contentEnd--
+	}
+	preview.WriteString(text[:contentEnd])
+	preview.WriteString(suffix)
+	return true
 }
 
 func (m *RelayMetrics) SetFirstTokenTime(t time.Time) {
@@ -87,6 +150,7 @@ func (m *RelayMetrics) publishProgress() {
 		StartTimeMs:      m.StartTime.UnixMilli(),
 		RequestModelName: m.RequestModel,
 		ActualModelName:  actualModel,
+		RequestPreview:   m.RequestPreview,
 	}
 	progress.Ftut = int(m.FirstTokenTime.Sub(m.StartTime).Milliseconds())
 	op.RelayLogProgress(progress)
@@ -364,6 +428,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.WSRecovery = m.WSRecovery
 
 	// 请求日志保留有界的原始正文前缀，实际转发仍使用完整请求。
+	relayLog.RequestPreview = m.RequestPreview
 	if len(m.RawRequest) > 0 {
 		relayLog.RequestContent = op.RelayLogContentFromBytes(m.RawRequest)
 	} else if m.InternalRequest != nil {

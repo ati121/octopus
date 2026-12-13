@@ -74,6 +74,7 @@ export interface RelayLog extends LogTiming {
     ftut: number;                // 首个有效输出时间(毫秒)
     use_time: number;            // 总用时(毫秒)
     request_content: string;     // 请求内容
+    request_preview?: string;    // 最近一条用户输入的有界预览
     response_content: string;    // 响应内容
     error: string;               // 错误信息
     status_code?: number;        // 终态诊断状态码，客户端取消为 499

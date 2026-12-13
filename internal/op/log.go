@@ -600,6 +600,7 @@ func relayLogFindRecent(id int64) (model.RelayLog, bool) {
 
 func relayLogLightCopy(entry model.RelayLog) model.RelayLog {
 	entry.RequestContent = ""
+	entry.RequestPreview = ""
 	entry.ResponseContent = ""
 	return entry
 }

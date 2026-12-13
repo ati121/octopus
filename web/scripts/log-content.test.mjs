@@ -14,6 +14,17 @@ test('最近的用户输入不被系统提示、工具结果或更早的对话�
     ] }, 'request'), 'latest question');
 });
 
+test('从对象形文本块提取最近输入，没有用户消息时继续检查其他请求字段', () => {
+    assert.equal(getLogContentPreview({ messages: [
+        { role: 'user', content: [{ type: 'text', text: 'latest object text' }] },
+    ] }, 'request'), 'latest object text');
+    assert.equal(getLogContentPreview({ messages: [], input: 'fallback input' }, 'request'), 'fallback input');
+});
+
+test('后端提供的最近输入预览优先于请求正文截断前缀', () => {
+    assert.equal(getLogContentPreview({ _truncated: true, _preview: '{"messages":[]' }, 'request', 'latest question'), 'latest question');
+});
+
 test('最新用户消息仅有图片时不误显示上一条用户输入', () => {
     assert.equal(getLogContentPreview({ messages: [
         { role: 'user', content: 'old question' },

@@ -4,9 +4,41 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	transformerModel "github.com/bestruirui/octopus/internal/transformer/model"
 )
+
+func TestLatestUserInputForLog(t *testing.T) {
+	oldText := "earlier question"
+	text := "latest question"
+	otherText := "second text part"
+	request := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{
+		{Role: "user", Content: transformerModel.MessageContent{Content: &oldText}},
+		{Role: "assistant", Content: transformerModel.MessageContent{Content: &oldText}},
+		{Role: "USER", Content: transformerModel.MessageContent{MultipleContent: []transformerModel.MessageContentPart{
+			{Type: "input_text", Text: &text},
+			{Type: "image_url", Text: &oldText},
+			{Type: "text", Text: &otherText},
+		}}},
+	}}}
+
+	if got := latestUserInputForLog(request); got != text+"\n\n"+otherText {
+		t.Fatalf("latest user input = %q, want latest text parts only", got)
+	}
+}
+
+func TestLatestUserInputForLogBoundsLargeText(t *testing.T) {
+	text := strings.Repeat("🙂", relayLogRequestPreviewMaxBytes)
+	request := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{
+		{Role: "user", Content: transformerModel.MessageContent{Content: &text}},
+	}}}
+
+	got := latestUserInputForLog(request)
+	if len(got) > relayLogRequestPreviewMaxBytes || !utf8.ValidString(got) || !strings.HasSuffix(got, "...[truncated]") {
+		t.Fatalf("preview is not bounded valid UTF-8: bytes=%d, suffix=%t", len(got), strings.HasSuffix(got, "...[truncated]"))
+	}
+}
 
 func TestRelayMetricsResponseLogBoundsLargeText(t *testing.T) {
 	responseText := strings.Repeat("response text ", 16*1024)

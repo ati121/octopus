@@ -176,7 +176,7 @@ const JsonNode = memo(function JsonNode({ value, name, depth = 0 }: { value: Jso
     );
 });
 
-export const LogContent = memo(function LogContent({ content, kind, fallbackText, isLoading }: { content: string | undefined; kind: LogContentKind; fallbackText: string; isLoading?: boolean }) {
+export const LogContent = memo(function LogContent({ content, kind, requestPreview, fallbackText, isLoading }: { content: string | undefined; kind: LogContentKind; requestPreview?: string; fallbackText: string; isLoading?: boolean }) {
     const t = useTranslations('log.content');
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [parsed, setParsed] = useState<ParsedContent | null | undefined>(undefined);
@@ -189,7 +189,7 @@ export const LogContent = memo(function LogContent({ content, kind, fallbackText
             if (cancelled) return;
             try {
                 const value = JSON.parse(content) as JsonValue;
-                setParsed({ source: content, isJson: true, value, preview: getLogContentPreview(value, kind) });
+                setParsed({ source: content, isJson: true, value, preview: getLogContentPreview(value, kind, requestPreview) });
             } catch {
                 setParsed({ source: content, isJson: false, value: null, preview: '' });
             }
@@ -199,12 +199,14 @@ export const LogContent = memo(function LogContent({ content, kind, fallbackText
             cancelled = true;
             cancel();
         };
-    }, [content, kind]);
+    }, [content, kind, requestPreview]);
 
     if (!content) return <div className="p-4 text-xs text-muted-foreground">{isLoading ? t('loading') : fallbackText}</div>;
     if (!parsed || parsed.source !== content) return <div className="p-4 text-xs text-muted-foreground">{t('loading')}</div>;
 
-    const preview = parsed.isJson ? parsed.preview : content;
+    const preview = parsed.isJson
+        ? parsed.preview
+        : kind === 'request' && requestPreview ? requestPreview : content;
 
     return (
         <div className="min-w-0 p-4 [contain:layout_paint]">

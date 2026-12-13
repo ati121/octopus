@@ -9,26 +9,39 @@ function record(value: unknown): Record<string, unknown> | undefined {
 // 只提取对话文本，不把思考、工具参数、图片 Base64 等当作最终消息。
 function messageText(value: unknown): string {
     if (typeof value === 'string') return value;
-    if (!Array.isArray(value)) return '';
+    if (!Array.isArray(value)) {
+        const block = record(value);
+        if (!block || block.thought === true) return '';
+        if (block.type === 'refusal' && typeof block.refusal === 'string') return block.refusal;
+        if (block.type !== undefined && !['text', 'input_text', 'output_text'].includes(String(block.type))) return '';
+        if (typeof block.text === 'string') return block.text;
+        if (Array.isArray(block.parts)) return messageText(block.parts);
+        if (Array.isArray(block.content)) return messageText(block.content);
+        return '';
+    }
     return value.map((part) => {
         const block = record(part);
         if (!block || block.thought === true) return '';
         if (block.type === 'refusal' && typeof block.refusal === 'string') return block.refusal;
         if (block.type !== undefined && !['text', 'input_text', 'output_text'].includes(String(block.type))) return '';
-        return typeof block.text === 'string' ? block.text : '';
+        if (typeof block.text === 'string') return block.text;
+        if (Array.isArray(block.parts)) return messageText(block.parts);
+        if (Array.isArray(block.content)) return messageText(block.content);
+        return '';
     }).filter(Boolean).join('\n\n');
 }
 
 function lastMessage(messages: unknown[], roles: string[]): Record<string, unknown> | undefined {
     for (let i = messages.length - 1; i >= 0; i--) {
         const message = record(messages[i]);
-        if (message && roles.includes(String(message.role))) return message;
+        if (message && roles.includes(String(message.role).trim().toLowerCase())) return message;
     }
     return undefined;
 }
 
 /** 默认预览最近一条用户输入 / 最后一条模型输出；完整载荷由折叠树保留。 */
-export function getLogContentPreview(value: unknown, kind: LogContentKind): string {
+export function getLogContentPreview(value: unknown, kind: LogContentKind, requestPreview?: string): string {
+    if (kind === 'request' && requestPreview) return requestPreview;
     if (typeof value === 'string') return value;
     const body = record(value);
     if (!body) return '';
@@ -36,14 +49,17 @@ export function getLogContentPreview(value: unknown, kind: LogContentKind): stri
 
     if (kind === 'request') {
         if (Array.isArray(body.messages)) {
-            return messageText(lastMessage(body.messages, ['user'])?.content);
+            const latestUser = lastMessage(body.messages, ['user']);
+            if (latestUser) return messageText(latestUser.content);
         }
         if (typeof body.input === 'string') return body.input;
         if (Array.isArray(body.input)) {
-            return messageText(lastMessage(body.input, ['user'])?.content);
+            const latestUser = lastMessage(body.input, ['user']);
+            if (latestUser) return messageText(latestUser.content);
         }
         if (Array.isArray(body.contents)) {
-            return messageText(lastMessage(body.contents, ['user'])?.parts);
+            const latestUser = lastMessage(body.contents, ['user']);
+            if (latestUser) return messageText(latestUser.parts);
         }
         return typeof body.prompt === 'string' ? body.prompt : '';
     }

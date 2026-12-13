@@ -55,6 +55,29 @@ func TestRelayLogAddBoundsLargeContentAsJSON(t *testing.T) {
 	}
 }
 
+func TestRelayLogRequestPreviewIsAvailableInDetailsOnly(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+
+	const requestPreview = "latest user input"
+	id := RelayLogStart(model.RelayLog{RequestPreview: requestPreview})
+	detail, err := RelayLogGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("get active relay log: %v", err)
+	}
+	if detail.RequestPreview != requestPreview {
+		t.Fatalf("active detail preview = %q, want %q", detail.RequestPreview, requestPreview)
+	}
+
+	list, err := RelayLogListWithFilter(context.Background(), RelayLogListFilter{Limit: 10, IncludeContent: false})
+	if err != nil {
+		t.Fatalf("list light relay logs: %v", err)
+	}
+	if len(list.Logs) != 1 || list.Logs[0].RequestPreview != "" {
+		t.Fatalf("light list should omit request preview: %+v", list.Logs)
+	}
+}
+
 func TestFillRelayLogProtocolsCoversOrdinaryChannelsAndAttempts(t *testing.T) {
 	const chatChannelID = 991101
 	const responseChannelID = 991102
