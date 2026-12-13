@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getLogContentPreview, textBoundary } from '../src/components/modules/log/content-preview.ts';
+import { getLogContentPreview, getLogPreview, requestPreviewMarker, textBoundary } from '../src/components/modules/log/content-preview.ts';
 import { durationPairText, formatOutputSpeed, liveLogElapsedMs, observeLogTiming, outputSpeedTokensPerSecond } from '../src/lib/log-duration.ts';
 
 test('最近的用户输入不被系统提示、工具结果或更早的对话替代', () => {
@@ -14,6 +14,17 @@ test('最近的用户输入不被系统提示、工具结果或更早的对话�
     ] }, 'request'), 'latest question');
 });
 
+test('合并本轮连续 user 消息，保留问题和后续上下文', () => {
+    assert.equal(getLogContentPreview({ messages: [
+        { role: 'user', content: 'old question' },
+        { role: 'assistant', content: 'old answer' },
+        { role: ' User ', content: 'current question' },
+        { role: 'USER', content: 'memory context' },
+        { role: 'assistant', content: 'tool call' },
+        { role: 'tool', content: 'tool result' },
+    ] }, 'request'), 'current question\n\nmemory context');
+});
+
 test('从对象形文本块提取最近输入，没有用户消息时继续检查其他请求字段', () => {
     assert.equal(getLogContentPreview({ messages: [
         { role: 'user', content: [{ type: 'text', text: 'latest object text' }] },
@@ -25,11 +36,19 @@ test('后端提供的最近输入预览优先于请求正文截断前缀', () =>
     assert.equal(getLogContentPreview({ _truncated: true, _preview: '{"messages":[]' }, 'request', 'latest question'), 'latest question');
 });
 
-test('最新用户消息仅有图片时不误显示上一条用户输入', () => {
+test('新一轮用户消息仅有图片时不误显示上一轮输入', () => {
     assert.equal(getLogContentPreview({ messages: [
         { role: 'user', content: 'old question' },
+        { role: 'assistant', content: 'old answer' },
         { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,hidden' } }] },
     ] }, 'request'), '');
+});
+
+test('本轮文本后附图片时仍显示同轮文字', () => {
+    assert.equal(getLogContentPreview({ messages: [
+        { role: 'user', content: 'current question' },
+        { role: 'user', content: [{ type: 'image_url', image_url: { url: 'data:image/png;base64,hidden' } }] },
+    ] }, 'request'), 'current question');
 });
 
 test('Responses 输入字符串与多块输入', () => {
@@ -38,6 +57,65 @@ test('Responses 输入字符串与多块输入', () => {
         { role: 'user', content: [{ type: 'input_text', text: 'first' }, { type: 'input_image', image_url: 'hidden' }, { type: 'input_text', text: 'second' }] },
         { type: 'function_call_output', output: 'tool result' },
     ] }, 'request'), 'first\n\nsecond');
+});
+
+test('Responses input 和 Gemini contents 合并最近连续用户文本', () => {
+    assert.equal(getLogContentPreview({ input: [
+        { role: 'user', content: [{ type: 'input_text', text: 'question' }] },
+        { role: 'user', content: [{ type: 'input_text', text: 'memory' }] },
+        { type: 'function_call_output', output: 'tool result' },
+    ] }, 'request'), 'question\n\nmemory');
+    assert.equal(getLogContentPreview({ contents: [
+        { role: 'user', parts: [{ text: 'question' }] },
+        { role: 'user', parts: [{ text: 'memory' }] },
+    ] }, 'request'), 'question\n\nmemory');
+});
+
+test('无用户消息时才回退到其他输入字段', () => {
+    assert.equal(getLogContentPreview({ messages: [
+        { role: 'assistant', content: 'old answer' },
+        { role: 'tool', content: 'tool result' },
+    ], prompt: 'fallback prompt' }, 'request'), 'fallback prompt');
+});
+
+test('超长预览保留首尾和 UTF-8 边界', () => {
+    const preview = getLogContentPreview({ prompt: '开头' + '🙂'.repeat(20000) + '末尾的问题？' }, 'request');
+    assert.ok(new TextEncoder().encode(preview).length <= 32 * 1024);
+    assert.equal(preview.isWellFormed(), true);
+    assert.ok(preview.startsWith('开头'));
+    assert.ok(preview.includes('...[truncated]'));
+    assert.ok(preview.endsWith('末尾的问题？'));
+});
+
+test('原文含同名标记时只按后端实际省略位置分段', () => {
+    const head = `中文🙂${requestPreviewMarker}保留这行`;
+    const text = `${head}${requestPreviewMarker}本轮提问`;
+    assert.deepEqual(getLogPreview(undefined, 'request', text), { text, gap: -1 });
+    assert.deepEqual(getLogPreview(undefined, 'request', text, Buffer.byteLength(head)), { text, gap: head.length });
+    assert.equal(getLogPreview(undefined, 'request', text, 1).gap, -1);
+});
+
+test('前端截短的旧记录与服务端提供的预览在相同位置分段', () => {
+    const prompt = `开头${requestPreviewMarker}${'🙂中文'.repeat(5000)}\n\n末尾提问`;
+    const preview = getLogPreview({ prompt }, 'request');
+    assert.equal(preview.gap, preview.text.lastIndexOf(requestPreviewMarker));
+    assert.ok(preview.gap > preview.text.indexOf(requestPreviewMarker));
+    const gapBytes = Buffer.byteLength(preview.text.slice(0, preview.gap));
+    assert.deepEqual(getLogPreview(undefined, 'request', preview.text, gapBytes), preview);
+});
+
+test('多段输入合计正好 32 KiB 时保留全文，多一个字节时仍保留提问', () => {
+    const tail = '本轮最后的问题🙂';
+    const head = 'a'.repeat(32 * 1024 - 2 - Buffer.byteLength(tail));
+    const preview = (text) => getLogContentPreview({ messages: [
+        { role: 'user', content: text },
+        { role: 'user', content: [{ type: 'input_text', text: tail }] },
+    ] }, 'request');
+    assert.ok(preview(head) === `${head}\n\n${tail}`);
+    const over = preview(head + 'b');
+    assert.ok(Buffer.byteLength(over) <= 32 * 1024);
+    assert.ok(over.includes('...[truncated]'));
+    assert.ok(over.endsWith(`\n\n${tail}`));
 });
 
 test('Chat / 统一日志响应选择最后一项输出，忽略 reasoning 与工具参数', () => {
@@ -72,12 +150,12 @@ test('无对话文本的数据保留在详情中，摘要不倾倒整个对象',
     assert.equal(getLogContentPreview({ prompt: 'draw a cat' }, 'request'), 'draw a cat');
 });
 
-test('请求正文被限制时显示受限正文的预览', () => {
+test('缺少独立输入时，截断的请求 JSON 前缀只留在详细内容里', () => {
     assert.equal(getLogContentPreview({
         _truncated: true,
         _original_bytes: 100000,
         _preview: '{"model":"gpt-4o",',
-    }, 'request'), '{"model":"gpt-4o",');
+    }, 'request'), '');
 });
 
 test('分页接缝保留完整 Unicode 与全部文本，包含末页', () => {

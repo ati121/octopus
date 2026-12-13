@@ -568,6 +568,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
         ...log,
         request_content: detailLog.request_content,
         request_preview: detailLog.request_preview ?? log.request_preview,
+        request_preview_gap: detailLog.request_preview == null ? log.request_preview_gap : detailLog.request_preview_gap,
         response_content: detailLog.response_content,
     } : log;
     const liveElapsedMs = useLiveProcessingMs(log);
@@ -1012,7 +1013,14 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                                 </Badge>
                                             </div>
                                             <div className="flex-1 overflow-auto min-h-0">
-                                                <LogContent kind="request" content={displayLog.request_content} requestPreview={displayLog.request_preview} fallbackText={t('noRequestContent')} isLoading={detailLoading} />
+                                                <LogContent
+                                                    kind="request"
+                                                    content={displayLog.request_content}
+                                                    requestPreview={displayLog.request_preview}
+                                                    requestPreviewGapBytes={displayLog.request_preview_gap}
+                                                    fallbackText={t('noRequestContent')}
+                                                    isLoading={detailLoading}
+                                                />
                                             </div>
                                         </div>
                                         <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">

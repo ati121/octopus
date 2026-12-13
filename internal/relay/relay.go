@@ -64,7 +64,6 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 	if err != nil {
 		return
 	}
-	requestPreview := latestUserInputForLog(internalRequest)
 	if !apiKeyAllowsModel(c.GetString("supported_models"), c.GetString("model_list_mode"), internalRequest.Model) {
 		resp.ErrorWithCode(c, http.StatusBadRequest, CodeRelayModelNotSupported, "model not supported")
 		return
@@ -80,6 +79,8 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		return
 	}
 
+	// 日志取客户端本轮输入，回放合并的历史仅用于转发。
+	originalRequest := internalRequest
 	// === HTTP Replay 机制 ===
 	// 当 HTTP 请求携带 previous_response_id 时，尝试从本地加载上一次成功的 replay 状态，
 	// 优先路由到同一渠道/key，并将请求转为自包含形式（合并历史，移除 previous_response_id）。
@@ -116,8 +117,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			log.Debugf("HTTP replay sticky routing preference (channel=%d, key=%d)", preferredSticky.ChannelID, preferredSticky.ChannelKeyID)
 		}
 	}
-	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, internalRequest)
-	metrics.RequestPreview = requestPreview
+	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, originalRequest)
 	metrics.StartLog()
 	// StartLog 之后这条记录就挂在 op 的在途表里了，只有终态更新会摘掉它。兜底覆盖
 	// 未显式 Save 的提前返回和被 gin.CustomRecovery 吞掉的 panic；已完成时是空操作。

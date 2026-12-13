@@ -708,7 +708,11 @@
             "expandText": "Expand text",
             "collapseText": "Collapse text",
             "loading": "Loading…",
-            "latestInput": "Latest user input",
+            "latestInput": "User input for this turn",
+            "showRaw": "Raw text",
+            "showPreview": "Preview",
+            "copyPreview": "Copy preview as plain text",
+            "inputOmitted": "Input exceeded 32 KiB. The middle section was omitted.",
             "latestOutput": "Last model output",
             "details": "Full details",
             "noText": "No conversation text to preview. Expand full details to view this record."

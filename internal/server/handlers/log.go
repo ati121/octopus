@@ -280,6 +280,11 @@ func streamLog(c *gin.Context) {
 		resp.Error(c, http.StatusUnauthorized, "invalid stream token")
 		return
 	}
+	includeContent, err := parseBoolQuery(c, "include_content", true)
+	if err != nil {
+		resp.InvalidParam(c)
+		return
+	}
 
 	op.RelayLogStreamTokenRevoke(token)
 
@@ -288,7 +293,7 @@ func streamLog(c *gin.Context) {
 	c.Header("Connection", "keep-alive")
 	c.Header("X-Accel-Buffering", "no")
 
-	logChan := op.RelayLogSubscribe()
+	logChan := op.RelayLogSubscribeWithContent(includeContent)
 	defer op.RelayLogUnsubscribe(logChan)
 
 	ctx := c.Request.Context()

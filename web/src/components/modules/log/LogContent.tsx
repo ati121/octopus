@@ -3,8 +3,10 @@
 import { memo, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
+import ReactMarkdown, { type Components } from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import { toast } from '@/components/common/Toast';
-import { getLogContentPreview, textBoundary, type LogContentKind } from './content-preview';
+import { getLogPreview, requestPreviewMarker, textBoundary, type LogContentKind } from './content-preview';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -18,7 +20,6 @@ type ParsedContent = {
     source: string;
     isJson: boolean;
     value: JsonValue;
-    preview: string;
 };
 
 type IdleWindow = Window & {
@@ -77,15 +78,15 @@ function ContentPager({ page, pages, onChange }: { page: number; pages: number; 
     );
 }
 
-function CopyValue({ value, raw = false }: { value: JsonValue; raw?: boolean }) {
+function CopyValue({ value, raw = false, label }: { value: JsonValue; raw?: boolean; label?: string }) {
     const t = useTranslations('log.content');
     const copy = useTranslations('common.copy');
     return (
         <button
             type="button"
             className={`${actionClass} shrink-0 opacity-0 group-hover/line:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100`}
-            aria-label={t('copyFull')}
-            title={t('copyFull')}
+            aria-label={label ?? t('copyFull')}
+            title={label ?? t('copyFull')}
             onClick={async () => {
                 try {
                     // 仅点击时序列化；悬停用 CSS，不广播整棵树的 React 状态。
@@ -98,6 +99,69 @@ function CopyValue({ value, raw = false }: { value: JsonValue; raw?: boolean }) 
         >
             <Copy className="size-3.5" />
         </button>
+    );
+}
+
+const markdownComponents: Components = {
+    h1: ({ children }) => <h1 className="mb-3 mt-5 text-lg font-semibold leading-snug first:mt-0">{children}</h1>,
+    h2: ({ children }) => <h2 className="mb-2 mt-4 text-base font-semibold leading-snug first:mt-0">{children}</h2>,
+    h3: ({ children }) => <h3 className="mb-2 mt-3 text-sm font-semibold leading-snug first:mt-0">{children}</h3>,
+    p: ({ children }) => <p className="my-2 whitespace-pre-wrap leading-relaxed first:mt-0 last:mb-0">{children}</p>,
+    ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-6">{children}</ul>,
+    ol: ({ children, start }) => <ol start={start} className="my-2 list-decimal space-y-1 pl-6">{children}</ol>,
+    li: ({ children }) => <li className="pl-1">{children}</li>,
+    blockquote: ({ children }) => <blockquote className="my-3 border-l-2 border-border pl-3 text-muted-foreground">{children}</blockquote>,
+    hr: () => <hr className="my-4 border-border" />,
+    a: ({ href, children }) => (
+        <a href={href} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">
+            {children}
+        </a>
+    ),
+    img: ({ alt }) => alt ? <span className="italic text-muted-foreground">[{alt}]</span> : null,
+    table: ({ children }) => (
+        <div className="my-3 max-w-full overflow-x-auto">
+            <table className="w-full border-collapse text-left text-xs">{children}</table>
+        </div>
+    ),
+    th: ({ children }) => <th className="border border-border bg-muted px-2 py-1 font-semibold">{children}</th>,
+    td: ({ children }) => <td className="border border-border px-2 py-1 align-top">{children}</td>,
+    pre: ({ children }) => <pre className="my-3 max-w-full overflow-x-auto rounded-lg bg-muted p-3 text-xs leading-relaxed [&>code]:p-0">{children}</pre>,
+    code: ({ children }) => <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.95em]">{children}</code>,
+};
+
+const MarkdownPreview = memo(function MarkdownPreview({ text }: { text: string }) {
+    return (
+        <div className="max-w-full font-sans text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">
+            <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {text}
+            </ReactMarkdown>
+        </div>
+    );
+});
+
+function RequestPreview({ text, gap }: { text: string; gap: number }) {
+    const t = useTranslations('log.content');
+    const [raw, setRaw] = useState(false);
+    return (
+        <section className="min-w-0">
+            <div className="group/line mb-2 flex items-center gap-2 font-sans text-xs text-muted-foreground">
+                <span className="mr-auto">{t('latestInput')}</span>
+                <button type="button" className={actionClass} onClick={() => setRaw(!raw)}>
+                    {raw ? t('showPreview') : t('showRaw')}
+                </button>
+                <CopyValue value={text} raw label={t('copyPreview')} />
+            </div>
+            {raw && <pre className="whitespace-pre-wrap font-mono text-sm leading-relaxed text-foreground [overflow-wrap:anywhere]">{text}</pre>}
+            {!raw && gap < 0 && <MarkdownPreview text={text} />}
+            {/* 分开渲染，避免前半段未闭合的代码块吞掉末尾提问。 */}
+            {!raw && gap >= 0 && (
+                <>
+                    <MarkdownPreview text={text.slice(0, gap)} />
+                    <p className="my-4 border-y border-dashed border-border py-2 text-center text-xs text-muted-foreground">{t('inputOmitted')}</p>
+                    <MarkdownPreview text={text.slice(gap + requestPreviewMarker.length)} />
+                </>
+            )}
+        </section>
     );
 }
 
@@ -176,10 +240,19 @@ const JsonNode = memo(function JsonNode({ value, name, depth = 0 }: { value: Jso
     );
 });
 
-export const LogContent = memo(function LogContent({ content, kind, requestPreview, fallbackText, isLoading }: { content: string | undefined; kind: LogContentKind; requestPreview?: string; fallbackText: string; isLoading?: boolean }) {
+type LogContentProps = {
+    content: string | undefined;
+    kind: LogContentKind;
+    requestPreview?: string;
+    requestPreviewGapBytes?: number;
+    fallbackText: string;
+    isLoading?: boolean;
+};
+
+export const LogContent = memo(function LogContent({ content, kind, requestPreview, requestPreviewGapBytes, fallbackText, isLoading }: LogContentProps) {
     const t = useTranslations('log.content');
     const [detailsOpen, setDetailsOpen] = useState(false);
-    const [parsed, setParsed] = useState<ParsedContent | null | undefined>(undefined);
+    const [parsed, setParsed] = useState<ParsedContent>();
 
     useEffect(() => {
         if (!content) return;
@@ -189,9 +262,9 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
             if (cancelled) return;
             try {
                 const value = JSON.parse(content) as JsonValue;
-                setParsed({ source: content, isJson: true, value, preview: getLogContentPreview(value, kind, requestPreview) });
+                setParsed({ source: content, isJson: true, value });
             } catch {
-                setParsed({ source: content, isJson: false, value: null, preview: '' });
+                setParsed({ source: content, isJson: false, value: content });
             }
         });
 
@@ -199,30 +272,40 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
             cancelled = true;
             cancel();
         };
-    }, [content, kind, requestPreview]);
+    }, [content]);
 
-    if (!content) return <div className="p-4 text-xs text-muted-foreground">{isLoading ? t('loading') : fallbackText}</div>;
-    if (!parsed || parsed.source !== content) return <div className="p-4 text-xs text-muted-foreground">{t('loading')}</div>;
-
-    const preview = parsed.isJson
-        ? parsed.preview
-        : kind === 'request' && requestPreview ? requestPreview : content;
+    const current = parsed?.source === content ? parsed : undefined;
+    const { text: preview, gap } = useMemo(
+        () => getLogPreview(current?.value, kind, requestPreview, requestPreviewGapBytes),
+        [current, kind, requestPreview, requestPreviewGapBytes],
+    );
+    if (!current && !preview) {
+        return <div className="p-4 text-xs text-muted-foreground">{content || isLoading ? t('loading') : fallbackText}</div>;
+    }
 
     return (
         <div className="min-w-0 p-4 [contain:layout_paint]">
-            <div className="group/line flex items-center justify-between gap-2 text-xs">
-                <button type="button" className="flex items-center gap-1 py-1" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}>
-                    {detailsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
-                    {t('details')}
-                </button>
-                <CopyValue value={content} raw />
-            </div>
-            {detailsOpen && (parsed.isJson ? <JsonNode value={parsed.value} /> : <TextValue text={content} plain />)}
-            <div className="group/line mb-2 mt-3 flex items-center justify-between gap-2 border-t border-border pt-3 font-sans text-xs text-muted-foreground">
-                <span>{t(kind === 'request' ? 'latestInput' : 'latestOutput')}</span>
-                {preview && <CopyValue value={preview} raw />}
-            </div>
-            {preview ? <div className="text-sm"><TextValue text={preview} plain /></div> : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
+            {current && (
+                <div className="mb-3 border-b border-border pb-3">
+                    <div className="group/line flex items-center justify-between gap-2 text-xs">
+                        <button type="button" className="flex items-center gap-1 py-1" aria-expanded={detailsOpen} onClick={() => setDetailsOpen(!detailsOpen)}>
+                            {detailsOpen ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}
+                            {t('details')}
+                        </button>
+                        <CopyValue value={current.source} raw />
+                    </div>
+                    {detailsOpen && (current.isJson ? <JsonNode value={current.value} /> : <TextValue text={current.source} plain />)}
+                </div>
+            )}
+            {kind === 'request' && preview ? <RequestPreview text={preview} gap={gap} /> : (
+                <>
+                    <div className="group/line mb-2 flex items-center justify-between gap-2 font-sans text-xs text-muted-foreground">
+                        <span>{t(kind === 'request' ? 'latestInput' : 'latestOutput')}</span>
+                        {preview && <CopyValue value={preview} raw />}
+                    </div>
+                    {preview ? <div className="text-sm"><TextValue text={preview} plain /></div> : <p className="text-xs text-muted-foreground">{t('noText')}</p>}
+                </>
+            )}
         </div>
     );
 });

@@ -5,10 +5,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
+	"iter"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/utils/snowflake"
@@ -24,6 +27,8 @@ const relayLogRecentMaxSize = 200
 const (
 	relayLogContentMaxBytes        = 32 * 1024
 	relayLogContentPreviewMaxBytes = 5 * 1024
+	// RelayLogRequestPreviewMaxBytes 是每条日志的本轮输入预览上限，包含省略标记。
+	RelayLogRequestPreviewMaxBytes = 32 * 1024
 )
 
 type relayLogTruncatedContent struct {
@@ -61,6 +66,59 @@ func marshalTruncatedRelayLogContent(originalBytes int, preview string) string {
 func boundRelayLogContent(relayLog *model.RelayLog) {
 	relayLog.RequestContent = RelayLogContentBounded(relayLog.RequestContent)
 	relayLog.ResponseContent = RelayLogContentBounded(relayLog.ResponseContent)
+	if len(relayLog.RequestPreview) <= RelayLogRequestPreviewMaxBytes {
+		relayLog.RequestPreview = strings.Clone(relayLog.RequestPreview)
+	} else {
+		relayLog.RequestPreview, relayLog.RequestPreviewGap = RelayLogRequestPreviewFromParts(slices.Values([]string{relayLog.RequestPreview}))
+	}
+}
+
+// RelayLogRequestPreviewFromParts 接收可重复遍历的文本片段（含分隔符）。先统计字节数，
+// 再只复制要保留的部分，避免长上下文挤掉末尾提问或产生整轮输入的额外副本。
+// 第二个返回值是实际插入标记的字节偏移，完整输入返回 0。
+func RelayLogRequestPreviewFromParts(parts iter.Seq[string]) (string, int) {
+	size := 0
+	for part := range parts {
+		size += len(part)
+	}
+
+	var preview strings.Builder
+	preview.Grow(min(size, RelayLogRequestPreviewMaxBytes))
+	if size <= RelayLogRequestPreviewMaxBytes {
+		for part := range parts {
+			preview.WriteString(part)
+		}
+		return preview.String(), 0
+	}
+
+	const marker = "\n\n...[truncated]\n\n"
+	const keep = (RelayLogRequestPreviewMaxBytes - len(marker)) / 2
+	tailStart := size - keep
+	gap := 0
+	offset := 0
+	for part := range parts {
+		end := offset + len(part)
+		if offset < keep {
+			cut := min(len(part), keep-offset)
+			for cut > 0 && cut < len(part) && !utf8.RuneStart(part[cut]) {
+				cut--
+			}
+			preview.WriteString(part[:cut])
+			if end >= keep {
+				gap = preview.Len()
+				preview.WriteString(marker)
+			}
+		}
+		if end > tailStart {
+			cut := max(0, tailStart-offset)
+			for cut < len(part) && !utf8.RuneStart(part[cut]) {
+				cut++
+			}
+			preview.WriteString(part[cut:])
+		}
+		offset = end
+	}
+	return preview.String(), gap
 }
 
 var (
@@ -70,7 +128,7 @@ var (
 	relayLogInFlight     = make(map[int64]model.RelayLog)
 	relayLogInFlightLock sync.RWMutex
 
-	relayLogSubscribers     = make(map[chan model.RelayLog]struct{})
+	relayLogSubscribers     = make(map[chan model.RelayLog]bool) // 是否包含正文和输入预览
 	relayLogSubscribersLock sync.RWMutex
 )
 
@@ -138,9 +196,13 @@ func pruneRelayLogStreamTokensLocked(now time.Time) {
 }
 
 func RelayLogSubscribe() chan model.RelayLog {
+	return RelayLogSubscribeWithContent(true)
+}
+
+func RelayLogSubscribeWithContent(includeContent bool) chan model.RelayLog {
 	ch := make(chan model.RelayLog, 64)
 	relayLogSubscribersLock.Lock()
-	relayLogSubscribers[ch] = struct{}{}
+	relayLogSubscribers[ch] = includeContent
 	relayLogSubscribersLock.Unlock()
 	return ch
 }
@@ -158,9 +220,14 @@ func notifySubscribers(relayLog model.RelayLog) {
 	relayLog = relayLogTimingSnapshot(relayLog)
 	relayLogSubscribersLock.RLock()
 	defer relayLogSubscribersLock.RUnlock()
-	for ch := range relayLogSubscribers {
+	for ch, includeContent := range relayLogSubscribers {
+		event := relayLog
+		if !includeContent {
+			// 入队前移除正文，避免慢订阅者的缓冲区持有大段文本。
+			event = relayLogLightCopy(event)
+		}
 		select {
-		case ch <- relayLog:
+		case ch <- event:
 		default:
 			// Slow clients reconnect and reload a snapshot; never block a request.
 		}
@@ -601,6 +668,7 @@ func relayLogFindRecent(id int64) (model.RelayLog, bool) {
 func relayLogLightCopy(entry model.RelayLog) model.RelayLog {
 	entry.RequestContent = ""
 	entry.RequestPreview = ""
+	entry.RequestPreviewGap = 0
 	entry.ResponseContent = ""
 	return entry
 }

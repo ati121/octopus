@@ -148,4 +148,7 @@ func TestAxonHubCompactHandler(t *testing.T) {
 	if len(logs) == 0 || logs[0].RequestModelName != "axon-compact" || !logs[0].Success || logs[0].InputTokens != 7 || logs[0].OutputTokens != 2 || logs[0].ActualModelName != "compact-native" {
 		t.Fatalf("compact metrics lost: %+v", logs)
 	}
+	if logs[0].RequestPreview != "hello" {
+		t.Fatalf("compact preview = %q, want hello", logs[0].RequestPreview)
+	}
 }

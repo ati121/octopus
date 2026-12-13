@@ -72,7 +72,8 @@ type RelayLog struct {
 	Ftut                 int                 `json:"ftut"`                                     // 首个有效输出时间(毫秒)
 	UseTime              int                 `json:"use_time"`                                 // 总用时(毫秒)
 	RequestContent       string              `json:"request_content"`                          // 请求内容
-	RequestPreview       string              `json:"request_preview,omitempty" gorm:"-"`       // 最近一条用户输入的有界预览
+	RequestPreview       string              `json:"request_preview,omitempty" gorm:"-"`       // 本轮连续用户输入的有界预览
+	RequestPreviewGap    int                 `json:"request_preview_gap,omitempty" gorm:"-"`   // 省略标记的 UTF-8 字节偏移，0 表示完整
 	ResponseContent      string              `json:"response_content"`                         // 响应内容
 	Error                string              `json:"error"`                                    // 错误信息
 	StatusCode           int                 `json:"status_code,omitempty" gorm:"-"`           // 终态诊断状态码，客户端取消为 499

@@ -708,7 +708,11 @@
             "expandText": "展開文字",
             "collapseText": "收起文字",
             "loading": "正在載入…",
-            "latestInput": "最近一條使用者輸入",
+            "latestInput": "本輪使用者輸入",
+            "showRaw": "原文",
+            "showPreview": "預覽",
+            "copyPreview": "複製預覽原文",
+            "inputOmitted": "輸入超過 32 KiB，已省略中間部分",
             "latestOutput": "最後一條模型輸出",
             "details": "詳細內容",
             "noText": "本筆記錄沒有可預覽的對話文字，請展開詳細內容查看。"

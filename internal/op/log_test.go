@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
@@ -75,6 +76,22 @@ func TestRelayLogRequestPreviewIsAvailableInDetailsOnly(t *testing.T) {
 	}
 	if len(list.Logs) != 1 || list.Logs[0].RequestPreview != "" {
 		t.Fatalf("light list should omit request preview: %+v", list.Logs)
+	}
+}
+
+func TestRelayLogRequestPreviewIsBoundedOnWrite(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+
+	requestPreview := "first" + strings.Repeat("🙂", RelayLogRequestPreviewMaxBytes) + "last"
+	id := RelayLogStart(model.RelayLog{RequestPreview: requestPreview})
+	detail, err := RelayLogGet(context.Background(), id)
+	if err != nil {
+		t.Fatalf("get active relay log: %v", err)
+	}
+	if len(detail.RequestPreview) > RelayLogRequestPreviewMaxBytes || !utf8.ValidString(detail.RequestPreview) ||
+		detail.RequestPreviewGap != strings.Index(detail.RequestPreview, "\n\n...[truncated]\n\n") || !strings.HasPrefix(detail.RequestPreview, "first") || !strings.HasSuffix(detail.RequestPreview, "last") {
+		t.Fatalf("request preview is not bounded valid UTF-8: bytes=%d", len(detail.RequestPreview))
 	}
 }
 
@@ -157,6 +174,32 @@ func TestRelayLogStreamTokenStoreIsBounded(t *testing.T) {
 	relayLogStreamTokensLock.RUnlock()
 	if count > relayLogStreamTokenMaxEntries {
 		t.Fatalf("stream token store exceeded limit: %d", count)
+	}
+}
+
+func TestRelayLogLightSubscriptionKeepsContentInDetailsAndFullStream(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+	full := RelayLogSubscribe()
+	defer RelayLogUnsubscribe(full)
+	light := RelayLogSubscribeWithContent(false)
+	defer RelayLogUnsubscribe(light)
+
+	entry := model.RelayLog{ID: 123, RequestContent: "request", RequestPreview: "本轮输入", ResponseContent: "answer", Success: true}
+	if err := RelayLogAdd(nil, entry); err != nil {
+		t.Fatal(err)
+	}
+	if event := <-light; event.ID != entry.ID || !event.Success || event.RequestContent != "" || event.RequestPreview != "" || event.ResponseContent != "" {
+		t.Fatalf("unexpected lightweight event: %+v", event)
+	}
+	detail, err := RelayLogGet(nil, entry.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, got := range []model.RelayLog{<-full, *detail} {
+		if got.ID != entry.ID || got.RequestContent != entry.RequestContent || got.RequestPreview != entry.RequestPreview || got.ResponseContent != entry.ResponseContent {
+			t.Fatalf("missing content: %+v", got)
+		}
 	}
 }
 

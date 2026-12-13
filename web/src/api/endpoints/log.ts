@@ -74,7 +74,8 @@ export interface RelayLog extends LogTiming {
     ftut: number;                // 首个有效输出时间(毫秒)
     use_time: number;            // 总用时(毫秒)
     request_content: string;     // 请求内容
-    request_preview?: string;    // 最近一条用户输入的有界预览
+    request_preview?: string;    // 本轮连续用户输入的有界预览
+    request_preview_gap?: number; // 省略标记在预览中的 UTF-8 字节偏移
     response_content: string;    // 响应内容
     error: string;               // 错误信息
     status_code?: number;        // 终态诊断状态码，客户端取消为 499
@@ -363,7 +364,7 @@ export function useLogs(options: UseLogsOptions = {}) {
                 const { token } = await apiClient.get<{ token: string }>('/api/v1/log/stream-token');
                 if (cancelled) return;
 
-                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${token}`);
+                const eventSource = new EventSource(`${API_BASE_URL}/api/v1/log/stream?token=${token}&include_content=false`);
                 eventSourceRef.current = eventSource;
 
                 eventSource.onopen = () => {

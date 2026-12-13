@@ -708,7 +708,11 @@
             "expandText": "展开文本",
             "collapseText": "收起文本",
             "loading": "正在加载…",
-            "latestInput": "最近一条用户输入",
+            "latestInput": "本轮用户输入",
+            "showRaw": "原文",
+            "showPreview": "预览",
+            "copyPreview": "复制预览原文",
+            "inputOmitted": "输入超过 32 KiB，已省略中间部分",
             "latestOutput": "最后一条模型输出",
             "details": "详细内容",
             "noText": "本条记录没有可预览的对话文本，请展开详细内容查看。"
