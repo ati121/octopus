@@ -100,7 +100,7 @@ func HandleWSResponse(c *gin.Context) {
 			continue
 		}
 
-		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, modelListMode, downstreamSessionID, conversationState)
+		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, modelListMode, c.Request.UserAgent(), downstreamSessionID, conversationState)
 	}
 }
 
@@ -111,6 +111,7 @@ func processWSResponseCreate(
 	apiKeyID int,
 	supportedModels string,
 	modelListMode string,
+	userAgent string,
 	downstreamSessionID string,
 	conversationState *wsConversationState,
 ) *wsConversationState {
@@ -218,7 +219,7 @@ func processWSResponseCreate(
 	}
 
 	requestModel = executionRequest.Model
-	req, group, err := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, cloneInternalRequest(executionRequest), originalRequest, preferredSticky, bodyBytes)
+	req, group, err := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, cloneInternalRequest(executionRequest), originalRequest, preferredSticky, bodyBytes, userAgent)
 	if err != nil {
 		status := 404
 		code := "model_not_found"
@@ -252,7 +253,7 @@ func processWSResponseCreate(
 			apiKeyID, requestModel, failedPreviousResponseID, result.ResetConversation)
 		balancer.DeleteSticky(apiKeyID, requestModel)
 		replayedRequest := conversationState.BuildReplayRequest(originalRequest)
-		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes)
+		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes, userAgent)
 		if replayErr == nil {
 			replayReq.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 			replayReq.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReplay)
@@ -426,6 +427,7 @@ func newWSRelayRequest(
 	metricsRequest *transformerModel.InternalLLMRequest,
 	preferredSticky *balancer.SessionEntry,
 	rawBody []byte,
+	userAgent string,
 ) (*relayRequest, *dbmodel.Group, error) {
 	group, err := op.GroupGetEnabledMap(requestModel, ctx)
 	if err != nil {
@@ -442,7 +444,7 @@ func newWSRelayRequest(
 		ctx:             ctx,
 		inAdapter:       inAdapter,
 		internalRequest: executionRequest,
-		metrics:         NewRelayMetrics(apiKeyID, requestModel, rawBody, metricsRequest),
+		metrics:         NewRelayMetrics(apiKeyID, requestModel, rawBody, metricsRequest, userAgent),
 		apiKeyID:        apiKeyID,
 		requestModel:    requestModel,
 		groupID:         group.ID,

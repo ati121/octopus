@@ -58,6 +58,7 @@ type RelayLog struct {
 	ElapsedMs            int64               `json:"elapsed_ms" gorm:"-"`                      // 发送进行中快照时的服务端耗时（毫秒）
 	RequestModelName     string              `json:"request_model_name"`                       // 请求模型名称
 	RequestAPIKeyName    string              `json:"request_api_key_name"`                     // 请求使用的 API Key 名称
+	RequestClientIcon    string              `json:"request_client_icon,omitempty" gorm:"-"`   // 按客户端 User-Agent 识别的图标
 	ChannelId            int                 `json:"channel" gorm:"index"`                     // 实际使用的渠道ID
 	ChannelName          string              `json:"channel_name"`                             // 渠道名称
 	Protocol             string              `json:"protocol,omitempty" gorm:"-"`              // 出站协议（Chat/Response/Anthropic 等）

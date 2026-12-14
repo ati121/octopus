@@ -1,7 +1,6 @@
 package relay
 
 import (
-	"context"
 	"encoding/json"
 	"io"
 	"strings"
@@ -36,12 +35,17 @@ func TestBuildImagesRequestContentForLogOmitsInlineImageData(t *testing.T) {
 }
 
 func TestImagesRelayMetricsLogLifecycle(t *testing.T) {
+	ctx := setupRelayTestDB(t)
+	key := model.APIKey{Name: "image-key", APIKey: "test-image-client-metadata", Enabled: true}
+	if err := op.APIKeyCreate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
 	events := op.RelayLogSubscribe()
 	defer op.RelayLogUnsubscribe(events)
 
-	metrics := newImagesRelayMetrics(0, "gpt-image-2")
+	metrics := newImagesRelayMetrics(key.ID, "gpt-image-2", "OpenViking/0.1.0")
 	metrics.RequestContent = `{"model":"gpt-image-2"}`
-	metrics.StartLog()
+	metrics.StartLog(ctx)
 
 	started := receiveRelayLogEvent(t, events)
 	if metrics.LogID == 0 || started.ID != metrics.LogID {
@@ -52,8 +56,10 @@ func TestImagesRelayMetricsLogLifecycle(t *testing.T) {
 	}
 
 	metrics.ActualModel = "gpt-image-2-1k"
+	metrics.SetFirstTokenTime(metrics.StartTime.Add(100 * time.Millisecond))
+	progress := receiveRelayLogEvent(t, events)
 	metrics.ResponseContent = `{"stream":false}`
-	metrics.saveLog(context.Background(), true, nil, time.Second, []model.ChannelAttempt{{
+	metrics.saveLog(ctx, true, nil, time.Second, []model.ChannelAttempt{{
 		ChannelID:   121,
 		ChannelName: "image-channel",
 		ModelName:   "gpt-image-2-1k",
@@ -70,6 +76,19 @@ func TestImagesRelayMetricsLogLifecycle(t *testing.T) {
 	}
 	if completed.ChannelId != 121 || completed.ActualModelName != "gpt-image-2-1k" {
 		t.Fatalf("unexpected completed image log metadata: %+v", completed)
+	}
+	listed, err := op.RelayLogListWithFilter(ctx, op.RelayLogListFilter{Keyword: "image-key", KeywordMode: op.RelayLogKeywordModeExact})
+	if err != nil || len(listed.Logs) != 1 {
+		t.Fatalf("list image log: logs=%d err=%v", len(listed.Logs), err)
+	}
+	detail, err := op.RelayLogGet(ctx, metrics.LogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, entry := range []model.RelayLog{started, progress, completed, listed.Logs[0], *detail} {
+		if entry.ID != metrics.LogID || entry.RequestClientIcon != "openviking" || entry.RequestAPIKeyName != "image-key" {
+			t.Fatalf("snapshot %d lost image client metadata: %+v", index, entry)
+		}
 	}
 }
 

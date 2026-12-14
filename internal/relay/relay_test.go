@@ -160,7 +160,7 @@ func TestHandleStreamResponsePassthroughAnthropicPreservesRawSSE(t *testing.T) {
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeAnthropic),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 	}
@@ -209,7 +209,7 @@ func TestHandleStreamResponsePassthroughOpenAIResponsesPreservesRawSSE(t *testin
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 	}
@@ -290,7 +290,7 @@ func newOpenAIResponsesPassthroughAttempt(writer StreamWriter) (*relayAttempt, *
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 		streamWriter:    writer,
@@ -423,7 +423,7 @@ func assertSearchToolStreamIsImmediate(t *testing.T, tool transformerModel.Tool)
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIChat),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 		streamWriter:    writer,
@@ -530,7 +530,7 @@ func TestHandleStreamResponsePassthroughAnthropicClientCancelAfterTerminal(t *te
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeAnthropic),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 		streamWriter:    writer,
@@ -1435,7 +1435,7 @@ func TestHandlerAppliesChannelParamOverride(t *testing.T) {
 }
 
 func TestRelayMetricsKeepsResponseModelAndTokenUsage(t *testing.T) {
-	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}})
+	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}}, "")
 	metrics.StartTime = time.Now()
 
 	metrics.SetInternalResponse(&transformerModel.InternalLLMResponse{Response: transformerModel.Response{Model: "gpt-4o-mini",
@@ -1454,7 +1454,7 @@ func TestRelayMetricsKeepsResponseModelAndTokenUsage(t *testing.T) {
 }
 
 func TestRelayMetricsCapturesOpenAICompatibleInputBreakdown(t *testing.T) {
-	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}})
+	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}}, "")
 	metrics.SetInternalResponse(&transformerModel.InternalLLMResponse{Response: transformerModel.Response{Model: "gpt-4o-mini",
 		Usage: &transformerModel.Usage{
 			PromptTokens:     1200,
@@ -1480,7 +1480,7 @@ func TestRelayMetricsCapturesOpenAICompatibleInputBreakdown(t *testing.T) {
 }
 
 func TestRelayMetricsCapturesAnthropicInputBreakdown(t *testing.T) {
-	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}})
+	metrics := NewRelayMetrics(0, "alias-model", nil, &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: "alias-model"}}, "")
 	metrics.SetInternalResponse(&transformerModel.InternalLLMResponse{Response: transformerModel.Response{Model: "claude-sonnet-4-5",
 		Usage: &transformerModel.Usage{
 			PromptTokens:     1850,
@@ -1632,7 +1632,7 @@ func TestForwardDoesNotUseWSForFreshHTTPIngress(t *testing.T) {
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, "gpt-4o", nil, internalReq),
+		metrics:         NewRelayMetrics(1, "gpt-4o", nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    "gpt-4o",
 	}
@@ -1684,7 +1684,7 @@ func TestForwardViaHTTPClearsDefaultGoUserAgent(t *testing.T) {
 	c, _ := gin.CreateTestContext(writer)
 	c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", nil)
 	internalReq := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Messages: []transformerModel.Message{{Role: "user", Content: transformerModel.MessageContent{Content: stringPtr("hello")}}}, Model: "gpt-4o", Stream: boolPtr(false), APIFormat: transformerModel.APIFormatOpenAIResponse}}
-	req := &relayRequest{c: c, inAdapter: inbound.Get(inbound.InboundTypeOpenAIResponse), internalRequest: internalReq, metrics: NewRelayMetrics(1, "gpt-4o", nil, internalReq), apiKeyID: 1, requestModel: "gpt-4o"}
+	req := &relayRequest{c: c, inAdapter: inbound.Get(inbound.InboundTypeOpenAIResponse), internalRequest: internalReq, metrics: NewRelayMetrics(1, "gpt-4o", nil, internalReq, ""), apiKeyID: 1, requestModel: "gpt-4o"}
 	ra := &relayAttempt{relayRequest: req, outAdapter: outbound.Get(channel.Type), channel: channel, usedKey: channel.Keys[0]}
 
 	statusCode, err := ra.forwardViaHTTP(context.Background())
@@ -1746,7 +1746,7 @@ func TestForwardViaWSPreservesClientUserAgentHeaders(t *testing.T) {
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, "gpt-4o", nil, internalReq),
+		metrics:         NewRelayMetrics(1, "gpt-4o", nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    "gpt-4o",
 	}

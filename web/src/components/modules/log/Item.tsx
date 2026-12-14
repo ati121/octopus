@@ -1,13 +1,14 @@
 'use client';
 
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, KeyRound, CircleOff, Link } from 'lucide-react';
+import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
 import { durationPairText, formatOutputSpeed, liveLogElapsedMs } from '@/lib/log-duration';
 import { LogContent } from './LogContent';
 import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
+import { ClientAgentIcon } from './ClientAgentIcon';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatTokens } from '@/lib/utils';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -31,6 +32,7 @@ import {
     MorphingDialogDescription,
 } from '@/components/ui/morphing-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/animate-ui/components/animate/tooltip';
+import { useGlobalTooltip } from '@/components/animate-ui/primitives/animate/tooltip';
 import { toast } from '@/components/common/Toast';
 import { useUpdateSiteChannelModelDisabled } from '@/api/endpoints/site-channel';
 
@@ -155,6 +157,22 @@ function OutputSpeedBadge({ speed }: { speed: string | null }) {
             <Gauge className="size-3 shrink-0" />
             {speed}
         </span>
+    );
+}
+
+function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; clientIcon?: string }) {
+    const { hideImmediate } = useGlobalTooltip();
+    if (!apiKeyName) return <ClientAgentIcon client={clientIcon} />;
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span role="img" tabIndex={0} aria-label={apiKeyName} onClick={hideImmediate} className="inline-flex w-fit cursor-help items-center">
+                    <ClientAgentIcon client={clientIcon} />
+                </span>
+            </TooltipTrigger>
+            <TooltipContent>{apiKeyName}</TooltipContent>
+        </Tooltip>
     );
 }
 
@@ -716,14 +734,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                     <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
                                     <span>{formatTime(log.time)}</span>
                                 </div>
-                                {requestAPIKeyName ? (
-                                    <div className="flex min-w-0 items-center gap-1.5">
-                                        <KeyRound className="size-3.5 shrink-0 text-orange-500" />
-                                        <span className="truncate" title={requestAPIKeyName}>
-                                            {requestAPIKeyName}
-                                        </span>
-                                    </div>
-                                ) : null}
+                                <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
                                 <div className="flex items-center gap-1.5">
                                     <Zap className={cn('size-3.5 shrink-0 text-amber-500', log.processing && 'animate-pulse')} />
                                     <span
@@ -1046,14 +1057,7 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                                 <Clock className="size-3.5" style={{ color: brandColor }} />
                                 <span className="tabular-nums">{formatTime(log.time)}</span>
                             </div>
-                            {requestAPIKeyName ? (
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                    <KeyRound className="size-3.5 shrink-0 text-orange-500" />
-                                    <span className="truncate" title={requestAPIKeyName}>
-                                        {requestAPIKeyName}
-                                    </span>
-                                </div>
-                            ) : null}
+                            <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={displayLog.request_client_icon} />
                             <div className="flex items-center gap-1.5">
                                 <Zap className={cn('size-3.5 text-amber-500', displayLog.processing && 'animate-pulse')} />
                                 <span>

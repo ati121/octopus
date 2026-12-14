@@ -61,7 +61,7 @@ func HandleResponsesCompact(c *gin.Context) {
 	}
 
 	metricsReq := &transformerModel.InternalLLMRequest{Request: *compactReq, RawBody: body}
-	metrics := NewRelayMetrics(apiKeyID, requestModel, body, metricsReq)
+	metrics := NewRelayMetrics(apiKeyID, requestModel, body, metricsReq, c.Request.UserAgent())
 
 	var lastErr error
 	var lastStatusCode int

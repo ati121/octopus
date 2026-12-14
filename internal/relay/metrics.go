@@ -15,10 +15,12 @@ import (
 
 // RelayMetrics 负责最终的统计收集与进程内日志更新。
 type RelayMetrics struct {
-	APIKeyID     int
-	RequestModel string
-	StartTime    time.Time
-	LogID        int64
+	APIKeyID          int
+	RequestModel      string
+	RequestAPIKeyName string
+	RequestClientIcon string
+	StartTime         time.Time
+	LogID             int64
 
 	// logSaved 标记本次请求是否已经写入终态。StartLog 会把记录挂进 op 的在途表，
 	// 只有 SaveWithChannelStats 会把它摘掉，因此需要这个标记给兜底清理判重。
@@ -47,27 +49,35 @@ type RelayMetrics struct {
 	CacheWriteTokens *int
 }
 
-func (m *RelayMetrics) StartLog() {
+func (m *RelayMetrics) StartLog(ctx context.Context) {
 	if m.LogID != 0 {
 		return
+	}
+	if m.APIKeyID != 0 {
+		if apiKey, err := op.APIKeyGet(m.APIKeyID, ctx); err == nil {
+			m.RequestAPIKeyName = apiKey.Name
+		}
 	}
 	m.LogID = op.RelayLogStart(model.RelayLog{
 		Time:              m.StartTime.Unix(),
 		StartTimeMs:       m.StartTime.UnixMilli(),
 		RequestModelName:  m.RequestModel,
+		RequestAPIKeyName: m.RequestAPIKeyName,
+		RequestClientIcon: m.RequestClientIcon,
 		ActualModelName:   m.RequestModel,
 		RequestPreview:    m.RequestPreview,
 		RequestPreviewGap: m.RequestPreviewGap,
 	})
 }
 
-func NewRelayMetrics(apiKeyID int, requestModel string, rawBody []byte, req *transformerModel.InternalLLMRequest) *RelayMetrics {
+func NewRelayMetrics(apiKeyID int, requestModel string, rawBody []byte, req *transformerModel.InternalLLMRequest, userAgent string) *RelayMetrics {
 	m := &RelayMetrics{
-		APIKeyID:        apiKeyID,
-		RequestModel:    requestModel,
-		StartTime:       time.Now(),
-		RawRequest:      rawBody,
-		InternalRequest: req,
+		APIKeyID:          apiKeyID,
+		RequestModel:      requestModel,
+		RequestClientIcon: clientIconForUserAgent(userAgent),
+		StartTime:         time.Now(),
+		RawRequest:        rawBody,
+		InternalRequest:   req,
 	}
 	m.RequestPreview, m.RequestPreviewGap = latestUserInputForLog(req)
 	return m
@@ -131,6 +141,8 @@ func (m *RelayMetrics) publishProgress() {
 		Time:              m.StartTime.Unix(),
 		StartTimeMs:       m.StartTime.UnixMilli(),
 		RequestModelName:  m.RequestModel,
+		RequestAPIKeyName: m.RequestAPIKeyName,
+		RequestClientIcon: m.RequestClientIcon,
 		ActualModelName:   actualModel,
 		RequestPreview:    m.RequestPreview,
 		RequestPreviewGap: m.RequestPreviewGap,
@@ -372,22 +384,26 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	}
 
 	relayLog := model.RelayLog{
-		ID:               m.LogID,
-		Time:             m.StartTime.Unix(),
-		StartTimeMs:      m.StartTime.UnixMilli(),
-		RequestModelName: m.RequestModel,
-		ChannelName:      channelName,
-		Protocol:         finalChannelProtocol(attempts),
-		ChannelId:        channelID,
-		ActualModelName:  actualModel,
-		UseTime:          int(duration.Milliseconds()),
-		Attempts:         attempts,
-		TotalAttempts:    len(attempts),
-		UsedWS:           m.UsedWS,
+		ID:                m.LogID,
+		Time:              m.StartTime.Unix(),
+		StartTimeMs:       m.StartTime.UnixMilli(),
+		RequestModelName:  m.RequestModel,
+		RequestAPIKeyName: m.RequestAPIKeyName,
+		RequestClientIcon: m.RequestClientIcon,
+		ChannelName:       channelName,
+		Protocol:          finalChannelProtocol(attempts),
+		ChannelId:         channelID,
+		ActualModelName:   actualModel,
+		UseTime:           int(duration.Milliseconds()),
+		Attempts:          attempts,
+		TotalAttempts:     len(attempts),
+		UsedWS:            m.UsedWS,
 	}
 
-	if apiKey, getErr := op.APIKeyGet(m.APIKeyID, ctx); getErr == nil {
-		relayLog.RequestAPIKeyName = apiKey.Name
+	if m.RequestAPIKeyName == "" {
+		if apiKey, getErr := op.APIKeyGet(m.APIKeyID, ctx); getErr == nil {
+			relayLog.RequestAPIKeyName = apiKey.Name
+		}
 	}
 
 	// 首字时间

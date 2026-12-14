@@ -43,13 +43,13 @@ func TestRelayLogClientCancellationOutcome(t *testing.T) {
 			t.Run(fmt.Sprintf("images=%t/%s", images, tc.name), func(t *testing.T) {
 				var logID int64
 				if images {
-					m := newImagesRelayMetrics(0, "cancel-test")
-					m.StartLog()
+					m := newImagesRelayMetrics(0, "cancel-test", "")
+					m.StartLog(dbctx)
 					logID = m.LogID
 					m.SaveWithChannelStats(tc.ctx, tc.success, tc.err, nil, false)
 				} else {
-					m := NewRelayMetrics(0, "cancel-test", nil, nil)
-					m.StartLog()
+					m := NewRelayMetrics(0, "cancel-test", nil, nil, "")
+					m.StartLog(dbctx)
 					logID = m.LogID
 					m.SaveWithChannelStats(tc.ctx, tc.success, tc.err, nil, false)
 				}

@@ -30,7 +30,7 @@ func TestHandleResponseForwardsSearchCall(t *testing.T) {
 			c:               c,
 			inAdapter:       inbound.Get(inbound.InboundTypeOpenAIChat),
 			internalRequest: req,
-			metrics:         NewRelayMetrics(1, req.Model, nil, req),
+			metrics:         NewRelayMetrics(1, req.Model, nil, req, ""),
 		},
 		channel:    &dbmodel.Channel{Type: outbound.OutboundTypeOpenAIChat},
 		outAdapter: outbound.Get(outbound.OutboundTypeOpenAIChat),

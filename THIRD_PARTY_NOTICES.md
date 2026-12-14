@@ -9,6 +9,18 @@ Octopus 使用 AxonHub 的 `github.com/looplj/axonhub/llm` 库处理协议。
 - Octopus 自有代码继续遵循根目录 [LICENSE](LICENSE) 的 AGPL-3.0。
 - 历史派生代码的 MIT 声明保留在 `internal/transformer/NOTICE`，它不代表当前 AxonHub 库的许可证。
 
+日志客户端图标保存在 `web/public/client-icons/`。客户端目录、UA 识别规则、通用立方体图标和
+OpenViking 以外的图标参考 Magpie 提交 `2784c0d4a6d80bdb2c8b43bc3c47e5d9f7d6f5d5`，
+版权归 yetone 与相应图标作者所有，Magpie 仓库按 MIT 许可证提供这些文件。
+来源与许可证见 [Magpie 对应源码](https://github.com/yetone/magpie/tree/2784c0d4a6d80bdb2c8b43bc3c47e5d9f7d6f5d5)
+和 [Magpie MIT 许可证全文](licenses/MAGPIE-MIT.txt)。
+`reasonix-color.svg` 另含 Reasonix Contributors 的 2026 年 MIT 版权与许可声明，完整声明保留在 SVG 内。
+
+`openviking.png` 取自 OpenViking 官方仓库的 `docs/images/ov-logo-icon.png`，
+对应提交 `ee7a8b749c9df08d40d2753efed0e7c2102ba4f1`，该仓库按 AGPL-3.0 提供。
+来源与许可证见 [OpenViking 图标](https://github.com/volcengine/OpenViking/blob/ee7a8b749c9df08d40d2753efed0e7c2102ba4f1/docs/images/ov-logo-icon.png)
+和 [OpenViking AGPL-3.0 许可证全文](licenses/OPENVIKING-AGPL-3.0.txt)。
+
 构建工作流为二进制和镜像附带 `octopus-source.tar.gz`，包含对应 Octopus 源码、
 嵌入的前端文件、Go vendor 依赖及构建工具链版本。
 镜像内文件位于 `/usr/share/doc/octopus/`。源包通过

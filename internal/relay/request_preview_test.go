@@ -18,6 +18,10 @@ import (
 func TestRequestPreviewWithLongContext(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
+	key := model.APIKey{ID: 7, Name: "all", APIKey: "test-request-client-metadata", Enabled: true}
+	if err := op.APIKeyCreate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
 	calls := make(chan systemOneUpstreamCall, 2)
 	server := newSystemOneTestUpstream(t, calls)
 	defer server.Close()
@@ -52,6 +56,7 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		c.Set("api_key_id", 7)
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", bytes.NewReader(body))
 		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.Header.Set("User-Agent", "hindsight/0.1.0")
 		Handler(inbound.InboundTypeOpenAIChat, c)
 		if recorder.Code != http.StatusOK || len(calls) != 1 {
 			t.Fatalf("unexpected relay response: status=%d calls=%d", recorder.Code, len(calls))
@@ -70,6 +75,9 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		if event.RequestPreview != "" || event.RequestPreviewGap != 0 {
 			t.Fatal("lightweight stream included preview data")
 		}
+		if event.RequestClientIcon != "hindsight" || event.RequestAPIKeyName != "all" {
+			t.Fatalf("HTTP log lost client metadata: %+v", event)
+		}
 		detail, err := op.RelayLogGet(ctx, event.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -79,6 +87,9 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		}
 		if detail.RequestPreview != question || detail.RequestPreviewGap != 0 {
 			t.Fatalf("expected only the latest question, got %d bytes with gap %d", len(detail.RequestPreview), detail.RequestPreviewGap)
+		}
+		if detail.RequestClientIcon != "hindsight" || detail.RequestAPIKeyName != "all" {
+			t.Fatalf("HTTP log detail lost client metadata: %+v", detail)
 		}
 	})
 	t.Run("WebSocket replay", func(t *testing.T) {
@@ -93,12 +104,15 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		if replay == nil {
 			t.Fatal("failed to build replay")
 		}
-		req, _, err := newWSRelayRequest(ctx, nil, adapter, 7, "preview", replay, original, nil, body)
+		req, _, err := newWSRelayRequest(ctx, nil, adapter, 7, "preview", replay, original, nil, body, "codex_cli_rs/0.40.0")
 		if err != nil {
 			t.Fatal(err)
 		}
 		if req.metrics.RequestPreview != question {
 			t.Fatalf("WS preview = %q, want original turn", req.metrics.RequestPreview)
+		}
+		if req.metrics.RequestClientIcon != "codex" {
+			t.Fatalf("WS client icon = %q, want codex", req.metrics.RequestClientIcon)
 		}
 	})
 }

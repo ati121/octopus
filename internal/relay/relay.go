@@ -117,8 +117,8 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			log.Debugf("HTTP replay sticky routing preference (channel=%d, key=%d)", preferredSticky.ChannelID, preferredSticky.ChannelKeyID)
 		}
 	}
-	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, originalRequest)
-	metrics.StartLog()
+	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, originalRequest, c.Request.UserAgent())
+	metrics.StartLog(c.Request.Context())
 	// StartLog 之后这条记录就挂在 op 的在途表里了，只有终态更新会摘掉它。兜底覆盖
 	// 未显式 Save 的提前返回和被 gin.CustomRecovery 吞掉的 panic；已完成时是空操作。
 	defer metrics.FinalizeIfUnsaved(c.Request.Context(), errRelayAborted)

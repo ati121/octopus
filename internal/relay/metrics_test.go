@@ -179,7 +179,7 @@ func TestNewRelayMetricsInitializesRequestPreview(t *testing.T) {
 		{Role: "user", Content: transformerModel.MessageContent{Content: &text}},
 	}}}
 
-	metrics := NewRelayMetrics(0, "test-model", nil, request)
+	metrics := NewRelayMetrics(0, "test-model", nil, request, "")
 	if metrics.RequestPreview != text {
 		t.Fatalf("request preview = %q, want %q", metrics.RequestPreview, text)
 	}
@@ -221,7 +221,7 @@ func TestRelayMetricsResponseLogBoundsLargeText(t *testing.T) {
 
 // 缺失 usage 时保留未知用量，不把媒体编码或 JSON 当作模型输入估算。
 func TestSetInternalResponseLeavesMissingUsageUnknown(t *testing.T) {
-	m := NewRelayMetrics(0, "test-model", []byte(`{"messages":[{"role":"user","content":"hello"}]}`), nil)
+	m := NewRelayMetrics(0, "test-model", []byte(`{"messages":[{"role":"user","content":"hello"}]}`), nil, "")
 	m.SetInternalResponse(&transformerModel.InternalLLMResponse{}, "test-model")
 
 	if m.Stats.InputToken != 0 {

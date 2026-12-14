@@ -137,6 +137,7 @@ func TestAxonHubCompactHandler(t *testing.T) {
 	c.Request = httptest.NewRequest("POST", "/v1/responses/compact", strings.NewReader(`{"model":"axon-compact","input":[{"type":"message","role":"user","content":"hello"}]}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	c.Request.Header.Set("Authorization", "Bearer client-key")
+	c.Request.Header.Set("User-Agent", "hermes-agent/0.4.0")
 	HandleResponsesCompact(c)
 	if called != 1 || recorder.Code != 200 || gjson.GetBytes(recorder.Body.Bytes(), "output.0.encrypted_content").String() != "test-encrypted" {
 		t.Fatalf("compact failed: calls=%d status=%d body=%s", called, recorder.Code, recorder.Body.String())
@@ -150,5 +151,8 @@ func TestAxonHubCompactHandler(t *testing.T) {
 	}
 	if logs[0].RequestPreview != "hello" {
 		t.Fatalf("compact preview = %q, want hello", logs[0].RequestPreview)
+	}
+	if logs[0].RequestClientIcon != "hermes" {
+		t.Fatalf("compact client icon = %q, want hermes", logs[0].RequestClientIcon)
 	}
 }

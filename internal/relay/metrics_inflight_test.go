@@ -12,9 +12,9 @@ import (
 
 func TestRelayMetricsTimingSnapshotsKeepPreciseStart(t *testing.T) {
 	ctx := setupRelayTestDB(t)
-	m := NewRelayMetrics(0, "timing-model", nil, nil)
+	m := NewRelayMetrics(0, "timing-model", nil, nil, "")
 	m.StartTime = time.Now().Add(-2500 * time.Millisecond)
-	m.StartLog()
+	m.StartLog(ctx)
 	defer m.FinalizeIfUnsaved(ctx, nil)
 	assertSnapshot := func(wantFirst int) {
 		t.Helper()
@@ -39,6 +39,39 @@ func TestRelayMetricsTimingSnapshotsKeepPreciseStart(t *testing.T) {
 	}
 }
 
+func TestRelayMetricsClientMetadataAcrossLogLifecycle(t *testing.T) {
+	ctx := setupRelayTestDB(t)
+	key := model.APIKey{Name: "client-metadata-key", APIKey: "test-client-metadata", Enabled: true}
+	if err := op.APIKeyCreate(&key, ctx); err != nil {
+		t.Fatal(err)
+	}
+	events := op.RelayLogSubscribeWithContent(false)
+	defer op.RelayLogUnsubscribe(events)
+
+	metrics := NewRelayMetrics(key.ID, "test-model", nil, nil, "hermes-agent/0.4.0")
+	metrics.StartLog(ctx)
+	defer metrics.FinalizeIfUnsaved(ctx, nil)
+	started := receiveRelayLogEvent(t, events)
+	metrics.SetFirstTokenTime(metrics.StartTime.Add(100 * time.Millisecond))
+	progress := receiveRelayLogEvent(t, events)
+	metrics.SaveWithChannelStats(ctx, true, nil, nil, false)
+	completed := receiveRelayLogEvent(t, events)
+
+	listed, err := op.RelayLogListWithFilter(ctx, op.RelayLogListFilter{Keyword: "client-metadata-key", KeywordMode: op.RelayLogKeywordModeExact})
+	if err != nil || len(listed.Logs) != 1 {
+		t.Fatalf("list client log: logs=%d err=%v", len(listed.Logs), err)
+	}
+	detail, err := op.RelayLogGet(ctx, metrics.LogID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for index, entry := range []model.RelayLog{started, progress, completed, listed.Logs[0], *detail} {
+		if entry.ID != metrics.LogID || entry.RequestClientIcon != "hermes" || entry.RequestAPIKeyName != "client-metadata-key" {
+			t.Fatalf("snapshot %d lost client metadata: %+v", index, entry)
+		}
+	}
+}
+
 // StartLog 把记录挂进 op 的在途表后，只有终态更新会摘掉它。这里固化两条曾经漏掉
 // 收尾的路径：提前返回（分组无可用渠道）和被 gin.CustomRecovery 吞掉的 panic。
 // 任何一条漏掉，在途表都会永久滞留一条记录——既泄漏内存，也让日志页一直挂着
@@ -48,8 +81,8 @@ func TestFinalizeIfUnsavedClearsInFlightLog(t *testing.T) {
 
 	before := op.RelayLogInFlightLen()
 
-	m := NewRelayMetrics(0, "test-model", nil, nil)
-	m.StartLog()
+	m := NewRelayMetrics(0, "test-model", nil, nil, "")
+	m.StartLog(ctx)
 	if m.LogID == 0 {
 		t.Fatalf("StartLog did not allocate a log id")
 	}
@@ -70,8 +103,8 @@ func TestFinalizeIfUnsavedIsNoopAfterSave(t *testing.T) {
 
 	before := op.RelayLogInFlightLen()
 
-	m := NewRelayMetrics(0, "test-model", nil, nil)
-	m.StartLog()
+	m := NewRelayMetrics(0, "test-model", nil, nil, "")
+	m.StartLog(ctx)
 	m.SaveWithChannelStats(ctx, true, nil, nil, false)
 
 	if got := op.RelayLogInFlightLen(); got != before {
@@ -95,7 +128,7 @@ func TestFinalizeIfUnsavedIgnoresMetricsWithoutStartLog(t *testing.T) {
 	before := op.RelayLogInFlightLen()
 	pendingBefore := op.RelayLogPendingLen()
 
-	m := NewRelayMetrics(0, "test-model", nil, nil)
+	m := NewRelayMetrics(0, "test-model", nil, nil, "")
 	m.FinalizeIfUnsaved(ctx, errors.New("boom"))
 
 	if got := op.RelayLogInFlightLen(); got != before {
@@ -114,8 +147,8 @@ func TestFinalizeIfUnsavedRunsOnPanicUnwind(t *testing.T) {
 
 	func() {
 		defer func() { _ = recover() }()
-		m := NewRelayMetrics(0, "test-model", nil, nil)
-		m.StartLog()
+		m := NewRelayMetrics(0, "test-model", nil, nil, "")
+		m.StartLog(ctx)
 		defer m.FinalizeIfUnsaved(ctx, errRelayAborted)
 		panic("simulated handler panic")
 	}()
@@ -132,7 +165,7 @@ func TestRelayMetricsSaveAddsProtocolToLogAndAttempts(t *testing.T) {
 		t.Fatalf("create channel failed: %v", err)
 	}
 
-	metrics := NewRelayMetrics(0, "test-model", nil, nil)
+	metrics := NewRelayMetrics(0, "test-model", nil, nil, "")
 	metrics.SaveWithChannelStats(ctx, true, nil, []model.ChannelAttempt{{
 		ChannelID:   channel.ID,
 		ChannelName: channel.Name,

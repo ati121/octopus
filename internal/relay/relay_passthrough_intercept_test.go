@@ -46,7 +46,7 @@ func TestHandleStreamResponsePassthroughSynthesizesMissingDoneEvents(t *testing.
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 	}
@@ -139,7 +139,7 @@ func TestHandleStreamResponsePassthroughDoesNotDuplicateDoneEvents(t *testing.T)
 		c:               c,
 		inAdapter:       inbound.Get(inbound.InboundTypeOpenAIResponse),
 		internalRequest: internalReq,
-		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq),
+		metrics:         NewRelayMetrics(1, internalReq.Model, nil, internalReq, ""),
 		apiKeyID:        1,
 		requestModel:    internalReq.Model,
 	}

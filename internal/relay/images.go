@@ -102,9 +102,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	}
 
 	// 初始化 Metrics（Images 独立，避免 b64_json 内存膨胀）
-	metrics := newImagesRelayMetrics(apiKeyID, requestModel)
+	metrics := newImagesRelayMetrics(apiKeyID, requestModel, c.Request.UserAgent())
 	metrics.RequestContent = buildImagesRequestContentForLog(isMultipart, requestModel, imagePrompt, contentType, bc)
-	metrics.StartLog()
+	metrics.StartLog(ctx)
 
 	var lastErr error
 
@@ -227,12 +227,14 @@ type imagesUsage struct {
 }
 
 type imagesRelayMetrics struct {
-	APIKeyID     int
-	RequestModel string
-	ActualModel  string
-	StartTime    time.Time
-	LogID        int64
-	FirstToken   time.Time
+	APIKeyID          int
+	RequestModel      string
+	RequestAPIKeyName string
+	RequestClientIcon string
+	ActualModel       string
+	StartTime         time.Time
+	LogID             int64
+	FirstToken        time.Time
 
 	Stats model.StatsMetrics
 
@@ -240,23 +242,31 @@ type imagesRelayMetrics struct {
 	ResponseContent string
 }
 
-func newImagesRelayMetrics(apiKeyID int, requestModel string) *imagesRelayMetrics {
+func newImagesRelayMetrics(apiKeyID int, requestModel string, userAgent string) *imagesRelayMetrics {
 	return &imagesRelayMetrics{
-		APIKeyID:     apiKeyID,
-		RequestModel: requestModel,
-		StartTime:    time.Now(),
+		APIKeyID:          apiKeyID,
+		RequestModel:      requestModel,
+		RequestClientIcon: clientIconForUserAgent(userAgent),
+		StartTime:         time.Now(),
 	}
 }
 
-func (m *imagesRelayMetrics) StartLog() {
+func (m *imagesRelayMetrics) StartLog(ctx context.Context) {
 	if m.LogID != 0 {
 		return
 	}
+	if m.APIKeyID != 0 {
+		if apiKey, err := op.APIKeyGet(m.APIKeyID, ctx); err == nil {
+			m.RequestAPIKeyName = apiKey.Name
+		}
+	}
 	m.LogID = op.RelayLogStart(model.RelayLog{
-		Time:             m.StartTime.Unix(),
-		StartTimeMs:      m.StartTime.UnixMilli(),
-		RequestModelName: m.RequestModel,
-		ActualModelName:  m.RequestModel,
+		Time:              m.StartTime.Unix(),
+		StartTimeMs:       m.StartTime.UnixMilli(),
+		RequestModelName:  m.RequestModel,
+		RequestAPIKeyName: m.RequestAPIKeyName,
+		RequestClientIcon: m.RequestClientIcon,
+		ActualModelName:   m.RequestModel,
 	})
 }
 
@@ -269,12 +279,14 @@ func (m *imagesRelayMetrics) SetFirstTokenTime(t time.Time) {
 				actualModel = m.RequestModel
 			}
 			op.RelayLogProgress(model.RelayLog{
-				ID:               m.LogID,
-				Time:             m.StartTime.Unix(),
-				StartTimeMs:      m.StartTime.UnixMilli(),
-				RequestModelName: m.RequestModel,
-				ActualModelName:  actualModel,
-				Ftut:             int(m.FirstToken.Sub(m.StartTime).Milliseconds()),
+				ID:                m.LogID,
+				Time:              m.StartTime.Unix(),
+				StartTimeMs:       m.StartTime.UnixMilli(),
+				RequestModelName:  m.RequestModel,
+				RequestAPIKeyName: m.RequestAPIKeyName,
+				RequestClientIcon: m.RequestClientIcon,
+				ActualModelName:   actualModel,
+				Ftut:              int(m.FirstToken.Sub(m.StartTime).Milliseconds()),
 			})
 		}
 	}
@@ -350,23 +362,27 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, success bool, err erro
 	}
 
 	relayLog := model.RelayLog{
-		ID:               m.LogID,
-		Time:             m.StartTime.Unix(),
-		StartTimeMs:      m.StartTime.UnixMilli(),
-		RequestModelName: m.RequestModel,
-		ChannelName:      channelName,
-		Protocol:         finalChannelProtocol(attempts),
-		ChannelId:        channelID,
-		ActualModelName:  actualModel,
-		UseTime:          int(duration.Milliseconds()),
-		Attempts:         attempts,
-		TotalAttempts:    len(attempts),
-		RequestContent:   m.RequestContent,
-		ResponseContent:  m.ResponseContent,
+		ID:                m.LogID,
+		Time:              m.StartTime.Unix(),
+		StartTimeMs:       m.StartTime.UnixMilli(),
+		RequestModelName:  m.RequestModel,
+		RequestAPIKeyName: m.RequestAPIKeyName,
+		RequestClientIcon: m.RequestClientIcon,
+		ChannelName:       channelName,
+		Protocol:          finalChannelProtocol(attempts),
+		ChannelId:         channelID,
+		ActualModelName:   actualModel,
+		UseTime:           int(duration.Milliseconds()),
+		Attempts:          attempts,
+		TotalAttempts:     len(attempts),
+		RequestContent:    m.RequestContent,
+		ResponseContent:   m.ResponseContent,
 	}
 
-	if apiKey, getErr := op.APIKeyGet(m.APIKeyID, ctx); getErr == nil {
-		relayLog.RequestAPIKeyName = apiKey.Name
+	if m.RequestAPIKeyName == "" {
+		if apiKey, getErr := op.APIKeyGet(m.APIKeyID, ctx); getErr == nil {
+			relayLog.RequestAPIKeyName = apiKey.Name
+		}
 	}
 
 	// 首字时间
