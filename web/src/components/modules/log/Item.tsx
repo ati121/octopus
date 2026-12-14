@@ -8,7 +8,7 @@ import { durationPairText, formatOutputSpeed, liveLogElapsedMs } from '@/lib/log
 import { LogContent } from './LogContent';
 import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
-import { ClientAgentIcon } from './ClientAgentIcon';
+import { ClientAgentIcon, getClientAgentLabel } from './ClientAgentIcon';
 import { Badge } from '@/components/ui/badge';
 import { cn, formatTokens } from '@/lib/utils';
 import { CopyIconButton } from '@/components/common/CopyButton';
@@ -162,16 +162,20 @@ function OutputSpeedBadge({ speed }: { speed: string | null }) {
 
 function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; clientIcon?: string }) {
     const { hideImmediate } = useGlobalTooltip();
-    if (!apiKeyName) return <ClientAgentIcon client={clientIcon} />;
+    const clientLabel = getClientAgentLabel(clientIcon);
+    const tooltipLabel = clientLabel && apiKeyName
+        ? `${clientLabel} · ${apiKeyName}`
+        : clientLabel || apiKeyName;
+    if (!tooltipLabel) return <ClientAgentIcon client={clientIcon} />;
 
     return (
         <Tooltip>
             <TooltipTrigger asChild>
-                <span role="img" tabIndex={0} aria-label={apiKeyName} onClick={hideImmediate} className="inline-flex w-fit cursor-help items-center">
+                <span role="img" tabIndex={0} aria-label={tooltipLabel} onClick={hideImmediate} className="inline-flex w-fit cursor-help items-center">
                     <ClientAgentIcon client={clientIcon} />
                 </span>
             </TooltipTrigger>
-            <TooltipContent>{apiKeyName}</TooltipContent>
+            <TooltipContent>{tooltipLabel}</TooltipContent>
         </Tooltip>
     );
 }
