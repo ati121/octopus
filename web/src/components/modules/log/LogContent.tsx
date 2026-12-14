@@ -4,7 +4,7 @@ import { memo, useEffect, useMemo, useState } from 'react';
 import { ChevronDown, ChevronRight, Copy } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { toast } from '@/components/common/Toast';
-import { getLogPreview, requestPreviewMarker, textBoundary, type LogContentKind } from './content-preview';
+import { getLogPreview, requestPreviewMarker, splitTextChunks, textBoundary, type LogContentKind } from './content-preview';
 
 type JsonValue = null | boolean | number | string | JsonValue[] | { [key: string]: JsonValue };
 
@@ -27,16 +27,17 @@ type IdleWindow = Window & {
 };
 
 // Let the morphing dialog finish its first frames before parsing a large payload.
-function scheduleContentParse(work: () => void) {
+function scheduleContentParse(work: () => void, delay = CONTENT_PARSE_DELAY) {
     const idleWindow = window as IdleWindow;
     let idleId: number | null = null;
-    const delayId = window.setTimeout(() => {
+    const run = () => {
         if (idleWindow.requestIdleCallback) {
-            idleId = idleWindow.requestIdleCallback(work, { timeout: 600 });
+            idleId = idleWindow.requestIdleCallback(work, { timeout: delay > 0 ? 600 : 200 });
         } else {
             work();
         }
-    }, CONTENT_PARSE_DELAY);
+    };
+    const delayId = window.setTimeout(run, delay);
 
     return () => {
         window.clearTimeout(delayId);
@@ -110,8 +111,12 @@ const TextValue = memo(function TextValue({ text, plain = false }: { text: strin
     const long = text.length > TEXT_PREVIEW_LENGTH;
     const start = textBoundary(text, page * TEXT_PER_PAGE);
     const end = textBoundary(text, Math.min(text.length, (page + 1) * TEXT_PER_PAGE));
+    const pageText = expanded && long ? text.slice(start, end) : '';
+    const chunks = useMemo(() => (pageText ? splitTextChunks(pageText) : []), [pageText]);
 
     if (!long) return <span className={`whitespace-pre-wrap break-all ${logTextColorClass}`}>{plain ? text : JSON.stringify(text)}</span>;
+
+    const preClass = `m-0 whitespace-pre-wrap break-all font-mono leading-relaxed ${logTextColorClass}`;
 
     return (
         <div className="min-w-0 flex-1">
@@ -123,7 +128,20 @@ const TextValue = memo(function TextValue({ text, plain = false }: { text: strin
             {expanded && (
                 <div className="min-w-0">
                     <ContentPager page={page} pages={pages} onChange={setPage} />
-                    <pre className={`m-0 whitespace-pre-wrap break-all font-mono leading-relaxed ${logTextColorClass}`}>{text.slice(start, end)}</pre>
+                    {chunks.length <= 1 ? (
+                        <pre className={preClass}>{chunks[0] ?? ''}</pre>
+                    ) : (
+                        <div className="min-w-0">
+                            {chunks.map((chunk, index) => (
+                                <pre
+                                    key={`${page}-${index}`}
+                                    className={index === 0 ? preClass : `${preClass} [content-visibility:auto] [contain-intrinsic-size:auto_240px]`}
+                                >
+                                    {chunk}
+                                </pre>
+                            ))}
+                        </div>
+                    )}
                 </div>
             )}
         </div>
@@ -183,9 +201,10 @@ type LogContentProps = {
     requestPreviewGapBytes?: number;
     fallbackText: string;
     isLoading?: boolean;
+    parseDelay?: number;
 };
 
-export const LogContent = memo(function LogContent({ content, kind, requestPreview, requestPreviewGapBytes, fallbackText, isLoading }: LogContentProps) {
+export const LogContent = memo(function LogContent({ content, kind, requestPreview, requestPreviewGapBytes, fallbackText, isLoading, parseDelay }: LogContentProps) {
     const t = useTranslations('log.content');
     const [detailsOpen, setDetailsOpen] = useState(false);
     const [showRaw, setShowRaw] = useState(false);
@@ -203,13 +222,13 @@ export const LogContent = memo(function LogContent({ content, kind, requestPrevi
             } catch {
                 setParsed({ source: content, isJson: false, value: content });
             }
-        });
+        }, parseDelay);
 
         return () => {
             cancelled = true;
             cancel();
         };
-    }, [content]);
+    }, [content, parseDelay]);
 
     const current = parsed?.source === content ? parsed : undefined;
     const { text, gap, rawText } = useMemo(

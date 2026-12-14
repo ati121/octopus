@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { getLogContentPreview, getLogPreview, requestPreviewMarker, textBoundary } from '../src/components/modules/log/content-preview.ts';
+import { getLogContentPreview, getLogPreview, requestPreviewMarker, splitTextChunks, textBoundary } from '../src/components/modules/log/content-preview.ts';
 import { durationPairText, formatOutputSpeed, liveLogElapsedMs, observeLogTiming, outputSpeedTokensPerSecond } from '../src/lib/log-duration.ts';
 
 test('最近的用户输入不被系统提示、工具结果或更早的对话替代', () => {
@@ -209,6 +209,33 @@ test('分页接缝保留完整 Unicode 与全部文本，包含末页', () => {
     assert.equal(pages.join(''), original);
     for (const page of pages) assert.equal(page.isWellFormed(), true);
     assert.match(pages.at(-1), /END$/);
+});
+
+test('长文本按自然换行分块不增删空行且不拆分无换行长行', () => {
+    const shortText = '短文本\n第二行';
+    assert.deepEqual(splitTextChunks(shortText, 1200), [shortText]);
+
+    const multiLine = Array.from({ length: 80 }, (_, i) => `第${i + 1}行：${'内容'.repeat(20)}`).join('\n\n');
+    const chunks = splitTextChunks(multiLine, 600);
+    assert.ok(chunks.length > 3);
+    assert.equal(chunks.join('\n'), multiLine);
+    for (const chunk of chunks) {
+        assert.ok(chunk.length > 0);
+        assert.equal(chunk.endsWith('\n'), false);
+    }
+
+    const trailingNewlines = `${'line\n'.repeat(200)}\n\n\n`;
+    const trailingChunks = splitTextChunks(trailingNewlines, 200);
+    assert.ok(trailingChunks.length > 1);
+    assert.equal(trailingChunks.join('\n'), trailingNewlines);
+
+    const crlf = Array.from({ length: 60 }, (_, i) => `row-${i}-${'x'.repeat(30)}`).join('\r\n');
+    const crlfChunks = splitTextChunks(crlf, 400);
+    assert.ok(crlfChunks.length > 1);
+    assert.equal(crlfChunks.join('\n').replaceAll('\r\n', '\n'), crlf.replaceAll('\r\n', '\n'));
+
+    const singleLongLine = 'z'.repeat(6000);
+    assert.deepEqual(splitTextChunks(singleLongLine, 1200), [singleLongLine]);
 });
 
 test('首字前显示等待时间，首字后固定首字并刷新总耗时', () => {

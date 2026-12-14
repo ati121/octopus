@@ -206,17 +206,22 @@ export type MorphingDialogContentProps = {
   children: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
+  onLayoutAnimationStart?: () => void;
+  onLayoutAnimationComplete?: () => void;
 };
 
 function MorphingDialogContent({
   children,
   className,
   style,
+  onLayoutAnimationStart,
+  onLayoutAnimationComplete,
 }: MorphingDialogContentProps) {
   const { setIsOpen, isOpen, uniqueId, triggerRef, disableLayoutAnimation } = useMorphingDialog();
   const containerRef = useRef<HTMLDivElement>(null!);
   const firstFocusableElementRef = useRef<HTMLElement | null>(null);
   const lastFocusableElementRef = useRef<HTMLElement | null>(null);
+  const [isLayoutAnimating, setIsLayoutAnimating] = useState(!disableLayoutAnimation);
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
@@ -254,13 +259,11 @@ function MorphingDialogContent({
 
   useEffect(() => {
     if (isOpen) {
-      document.body.classList.add('overflow-hidden');
-      // Defer focusable-elements scan + focus() to next frame so the morph
-      // animation can start on the same frame the dialog opens. The synchronous
-      // querySelectorAll + focus() on a heavy panel triggers forced reflow and
-      // delays the layout-animation FLIP measure, which was the major cause of
-      // the "open click feels stuck" perception.
+      // Defer body overflow toggle + focusable scan + focus() to next frame so
+      // the morph animation starts on the same frame without triggering
+      // document-wide style recalc / forced reflow before FLIP measurement.
       const rafId = window.requestAnimationFrame(() => {
+        document.body.classList.add('overflow-hidden');
         const root = containerRef.current;
         if (!root) return;
         const focusableElements = root.querySelectorAll(
@@ -269,17 +272,28 @@ function MorphingDialogContent({
         if (focusableElements && focusableElements.length > 0) {
           firstFocusableElementRef.current = focusableElements[0] as HTMLElement;
           lastFocusableElementRef.current = focusableElements[focusableElements.length - 1] as HTMLElement;
-          (focusableElements[0] as HTMLElement).focus();
+          (focusableElements[0] as HTMLElement).focus({ preventScroll: true });
         }
       });
       return () => {
         window.cancelAnimationFrame(rafId);
       };
     } else {
-      document.body.classList.remove('overflow-hidden');
-      triggerRef.current?.focus();
+      const rafId = window.requestAnimationFrame(() => {
+        document.body.classList.remove('overflow-hidden');
+        triggerRef.current?.focus({ preventScroll: true });
+      });
+      return () => {
+        window.cancelAnimationFrame(rafId);
+      };
     }
   }, [isOpen, triggerRef]);
+
+  useEffect(() => {
+    return () => {
+      document.body.classList.remove('overflow-hidden');
+    };
+  }, []);
 
   useClickOutside(
     containerRef,
@@ -303,8 +317,28 @@ function MorphingDialogContent({
     <motion.div
       ref={containerRef}
       layoutId={disableLayoutAnimation ? undefined : `dialog-${uniqueId}`}
+      onLayoutAnimationStart={
+        disableLayoutAnimation
+          ? undefined
+          : () => {
+              setIsLayoutAnimating(true);
+              onLayoutAnimationStart?.();
+            }
+      }
+      onLayoutAnimationComplete={
+        disableLayoutAnimation
+          ? undefined
+          : () => {
+              setIsLayoutAnimating(false);
+              onLayoutAnimationComplete?.();
+            }
+      }
       className={cn('overflow-hidden', className)}
-      style={style}
+      style={
+        !disableLayoutAnimation && isLayoutAnimating
+          ? { willChange: 'transform', ...style }
+          : style
+      }
       role='dialog'
       aria-modal='true'
       aria-labelledby={`motion-ui-morphing-dialog-title-${uniqueId}`}
@@ -361,21 +395,37 @@ export type MorphingDialogTitleProps = {
   children: React.ReactNode;
   className?: string;
   style?: React.CSSProperties;
+  disableLayoutAnimation?: boolean;
 };
 
 function MorphingDialogTitle({
   children,
   className,
   style,
+  disableLayoutAnimation: disableProp,
 }: MorphingDialogTitleProps) {
-  const { uniqueId, disableLayoutAnimation } = useMorphingDialog();
+  const { uniqueId, disableLayoutAnimation: disableContext } = useMorphingDialog();
+  const disable = disableProp ?? disableContext;
+
+  if (disable) {
+    return (
+      <div
+        id={`motion-ui-morphing-dialog-title-${uniqueId}`}
+        className={className}
+        style={style}
+      >
+        {children}
+      </div>
+    );
+  }
 
   return (
     <motion.div
-      layoutId={disableLayoutAnimation ? undefined : `dialog-title-container-${uniqueId}`}
+      id={`motion-ui-morphing-dialog-title-${uniqueId}`}
+      layoutId={`dialog-title-container-${uniqueId}`}
       className={className}
       style={style}
-      layout={!disableLayoutAnimation}
+      layout
     >
       {children}
     </motion.div>

@@ -149,3 +149,44 @@ export function textBoundary(text: string, offset: number): number {
     }
     return offset;
 }
+
+// 将单页长文本按自然换行切成渲染块，配合 content-visibility 跳过视口外排版与绘制。
+// 仅在非连续换行处切分且保证首尾块非空，避免多出或吞掉任何空行。
+export function splitTextChunks(text: string, targetChars = 1200): string[] {
+    if (text.length <= targetChars * 1.5) return [text];
+
+    let lastNonNewline = text.length - 1;
+    while (lastNonNewline >= 0 && (text[lastNonNewline] === '\n' || text[lastNonNewline] === '\r')) {
+        lastNonNewline--;
+    }
+    if (lastNonNewline < 0) return [text];
+
+    const chunks: string[] = [];
+    let start = 0;
+    let cursor = targetChars;
+
+    while (cursor < lastNonNewline) {
+        const newline = text.indexOf('\n', cursor);
+        if (newline < 0 || newline >= lastNonNewline) break;
+
+        const prev = text[newline - 1];
+        if (newline === start || prev === '\n' || (prev === '\r' && (newline - 2 < start || text[newline - 2] === '\n'))) {
+            cursor = newline + 1;
+            continue;
+        }
+
+        const chunkEnd = prev === '\r' ? newline - 1 : newline;
+        if (chunkEnd <= start) {
+            cursor = newline + 1;
+            continue;
+        }
+
+        chunks.push(text.slice(start, chunkEnd));
+        start = newline + 1;
+        cursor = start + targetChars;
+    }
+
+    if (chunks.length === 0) return [text];
+    chunks.push(text.slice(start));
+    return chunks;
+}

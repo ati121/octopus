@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
 import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
@@ -30,6 +30,7 @@ import {
     MorphingDialogClose,
     MorphingDialogTitle,
     MorphingDialogDescription,
+    useMorphingDialog,
 } from '@/components/ui/morphing-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/animate-ui/components/animate/tooltip';
 import { useGlobalTooltip } from '@/components/animate-ui/primitives/animate/tooltip';
@@ -551,7 +552,415 @@ function AttemptDisableButton({
     );
 }
 
-export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogSiteActionTargets | null }) {
+const DETAIL_LOG_CACHE_MAX = 40;
+const DETAIL_CONTENT_REVEAL_DELAY_MS = 220;
+const detailLogCache = new Map<number, { item: RelayLog; processing: boolean }>();
+
+function getCachedLogDetail(id: number, processing: boolean): RelayLog | null {
+    const entry = detailLogCache.get(id);
+    if (!entry || entry.processing !== processing) return null;
+    detailLogCache.delete(id);
+    detailLogCache.set(id, entry);
+    return entry.item;
+}
+
+function setCachedLogDetail(id: number, processing: boolean, item: RelayLog) {
+    if (detailLogCache.has(id)) {
+        detailLogCache.delete(id);
+    } else if (detailLogCache.size >= DETAIL_LOG_CACHE_MAX) {
+        const oldestKey = detailLogCache.keys().next().value;
+        if (oldestKey !== undefined) detailLogCache.delete(oldestKey);
+    }
+    detailLogCache.set(id, { item, processing });
+}
+
+interface LogDetailDialogProps {
+    log: RelayLog;
+    ModelAvatar: ComponentType<{ size: number }>;
+    brandColor: string;
+    displayActualModelName: string;
+    requestAPIKeyName: string;
+    liveElapsedMs: number | null;
+    outputSpeed: string | null;
+    hasError: boolean;
+    hasAttempts: boolean;
+    hasMultipleAttempts: boolean;
+    showDiagnosticPanel: boolean;
+    diagnosticTitle: string;
+    DiagnosticIcon: ComponentType<{ className?: string }>;
+    attemptTargets: Array<LogSiteActionTarget | null>;
+    legacyErrorTarget: LogSiteActionTarget | null;
+    isDisablePending: (target: LogSiteActionTarget | null) => boolean;
+    onOpenDisableDialog: (target: LogSiteActionTarget) => void;
+}
+
+function LogDetailDialog({
+    log,
+    ModelAvatar,
+    brandColor,
+    displayActualModelName,
+    requestAPIKeyName,
+    liveElapsedMs,
+    outputSpeed,
+    hasError,
+    hasAttempts,
+    hasMultipleAttempts,
+    showDiagnosticPanel,
+    diagnosticTitle,
+    DiagnosticIcon,
+    attemptTargets,
+    legacyErrorTarget,
+    isDisablePending,
+    onOpenDisableDialog,
+}: LogDetailDialogProps) {
+    const t = useTranslations('log.card');
+    const { isOpen } = useMorphingDialog();
+    const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
+    const [animationSettled, setAnimationSettled] = useState(false);
+    const [detailState, setDetailState] = useState<{ item: RelayLog | null; loading: boolean }>(() => {
+        const cached = getCachedLogDetail(log.id, log.processing);
+        return { item: cached, loading: !cached };
+    });
+
+    const handleLayoutAnimationComplete = useCallback(() => {
+        setAnimationSettled(true);
+    }, []);
+
+    useEffect(() => {
+        // 放大变形接近完成时立即展示正文，避免弹簧尾段微小收敛拖慢呈现。
+        const timer = window.setTimeout(() => {
+            setAnimationSettled(true);
+        }, DETAIL_CONTENT_REVEAL_DELAY_MS);
+        return () => {
+            window.clearTimeout(timer);
+        };
+    }, []);
+
+    useEffect(() => {
+        if (getCachedLogDetail(log.id, log.processing)) return;
+        let cancelled = false;
+        getLogDetail(log.id)
+            .then((item) => {
+                setCachedLogDetail(log.id, log.processing, item);
+                if (!cancelled) setDetailState({ item, loading: false });
+            })
+            .catch((error) => {
+                if (!cancelled) {
+                    setDetailState((prev) => ({ ...prev, loading: false }));
+                    toast.error(error instanceof Error ? error.message : 'Failed to load log detail');
+                }
+            });
+        return () => {
+            cancelled = true;
+        };
+    }, [log.id, log.processing]);
+
+    const detailLog = detailState.item;
+    const detailLoading = detailState.loading;
+    const displayLog = detailLog ? {
+        ...detailLog,
+        ...log,
+        request_content: detailLog.request_content,
+        request_preview: detailLog.request_preview ?? log.request_preview,
+        request_preview_gap: detailLog.request_preview == null ? log.request_preview_gap : detailLog.request_preview_gap,
+        response_content: detailLog.response_content,
+    } : log;
+
+    // 仅在弹窗展开到位且尚未开始关闭时渲染长正文，让放大和缩回变形只缩放轻盈框体。
+    const showContent = isOpen && animationSettled;
+
+    return (
+        <MorphingDialogContent
+            onLayoutAnimationComplete={handleLayoutAnimationComplete}
+            className="relative w-[calc(100vw-2rem)] md:w-[80vw] bg-card text-card-foreground px-6 py-4 rounded-3xl h-[calc(100vh-2rem)] flex flex-col overflow-hidden"
+        >
+            <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors" />
+            <MorphingDialogTitle disableLayoutAnimation className="mb-3 flex min-w-0 items-start gap-3 pr-14 text-sm md:pr-16">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                    <ModelAvatar size={28} />
+                    <span className="font-semibold text-card-foreground truncate">{log.request_model_name}</span>
+                    <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
+                    {log.processing ? (
+                        <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                            <Loader2 className="size-3 animate-spin" />
+                            {t('processing')}
+                        </Badge>
+                    ) : hasMultipleAttempts ? (
+                        <RetryBadgeWithTooltip
+                            channelName={formatLogChannelLabel(log.channel_name, log.protocol)}
+                            brandColor={brandColor}
+                            attempts={log.attempts!}
+                        />
+                    ) : (
+                        <Badge
+                            variant="secondary"
+                            className="shrink-0 text-xs px-1.5 py-0"
+                            style={{ backgroundColor: `${brandColor}15`, color: brandColor }}
+                        >
+                            {formatLogChannelLabel(log.channel_name, log.protocol)}
+                        </Badge>
+                    )}
+                    <span className="text-muted-foreground truncate">{displayActualModelName}</span>
+                    {log.attempts?.some((attempt) => attempt.sticky) ? (
+                        <Pin className="size-3.5 shrink-0 text-amber-500" />
+                    ) : null}
+                </div>
+                <WSModeBadge log={log} />
+            </MorphingDialogTitle>
+
+            <MorphingDialogDescription className="flex-1 min-h-0" disableLayoutAnimation>
+                <div className="flex flex-col min-h-0 h-full gap-4">
+                    {showDiagnosticPanel ? (
+                        <div
+                            className={cn(
+                                'flex-initial min-h-0 flex flex-col rounded-2xl border overflow-hidden max-h-[40%]',
+                                hasError
+                                    ? 'bg-destructive/5 border-destructive/20'
+                                    : 'bg-secondary/30 border-border/50',
+                            )}
+                        >
+                            <div
+                                className={cn(
+                                    'flex items-center gap-2 px-3 py-2.5 shrink-0 cursor-pointer select-none hover:bg-muted/50 transition-colors',
+                                    hasError && 'hover:bg-destructive/10',
+                                )}
+                                onClick={() => setIsDiagnosticExpanded(!isDiagnosticExpanded)}
+                            >
+                                <DiagnosticIcon className={cn('size-4', hasError ? 'text-destructive' : 'text-muted-foreground')} />
+                                <span className={cn('text-sm font-medium', hasError ? 'text-destructive' : 'text-secondary-foreground')}>
+                                    {diagnosticTitle}
+                                </span>
+                                <div className="ml-auto flex items-center gap-2">
+                                    {hasAttempts ? (
+                                        <Badge
+                                            variant="outline"
+                                            className={cn(
+                                                'text-xs border-0',
+                                                hasError
+                                                    ? 'bg-destructive/10 text-destructive'
+                                                    : 'bg-secondary text-secondary-foreground',
+                                            )}
+                                        >
+                                            {log.total_attempts || log.attempts!.length} {t('attempts')}
+                                        </Badge>
+                                    ) : null}
+                                    {isDiagnosticExpanded ? (
+                                        <ChevronUp className="size-4 text-muted-foreground" />
+                                    ) : (
+                                        <ChevronDown className="size-4 text-muted-foreground" />
+                                    )}
+                                </div>
+                            </div>
+
+                            <AnimatePresence initial={false}>
+                                {isDiagnosticExpanded ? (
+                                    <motion.div
+                                        initial={{ height: 0, opacity: 0 }}
+                                        animate={{ height: 'auto', opacity: 1 }}
+                                        exit={{ height: 0, opacity: 0 }}
+                                        transition={{ duration: 0.2, ease: 'easeInOut' }}
+                                        className="overflow-hidden flex flex-col min-h-0"
+                                    >
+                                        <div className="flex-1 overflow-auto p-2.5 md:p-3 flex flex-col gap-4">
+                                            {hasError ? (
+                                                <div className="relative pl-1">
+                                                    <div className="absolute right-0 top-0">
+                                                        <CopyIconButton
+                                                            text={log.error ?? ''}
+                                                            className="p-1 rounded-md text-destructive/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
+                                                            copyIconClassName="size-4"
+                                                            checkIconClassName="size-4"
+                                                        />
+                                                    </div>
+                                                    <p className="text-sm text-destructive whitespace-pre-wrap wrap-break-word pr-8 leading-relaxed">
+                                                        {sanitizeErrorMessage(log.error)}
+                                                    </p>
+                                                    {!hasAttempts && legacyErrorTarget ? (
+                                                        <div className="mt-3 flex justify-end">
+                                                            <AttemptDisableButton
+                                                                target={legacyErrorTarget}
+                                                                pending={isDisablePending(legacyErrorTarget)}
+                                                                onDisable={onOpenDisableDialog}
+                                                            />
+                                                        </div>
+                                                    ) : null}
+                                                </div>
+                                            ) : null}
+
+                                            {hasAttempts ? (
+                                                <div className="flex flex-col gap-2">
+                                                    {(() => {
+                                                        const attemptsArr = log.attempts!;
+                                                        const merged: Array<MergedAttempt & { originalIndex: number }> = [];
+                                                        for (let i = 0; i < attemptsArr.length; i++) {
+                                                            const a = attemptsArr[i];
+                                                            const last = merged[merged.length - 1];
+                                                            if (
+                                                                last
+                                                                && last.channel_id === a.channel_id
+                                                                && last.channel_key_id === a.channel_key_id
+                                                                && last.model_name === a.model_name
+                                                                && last.protocol === a.protocol
+                                                                && last.status === a.status
+                                                                && (last.msg ?? '') === (a.msg ?? '')
+                                                            ) {
+                                                                last.repeat += 1;
+                                                                last.lastAttemptNum = a.attempt_num;
+                                                                last.totalDuration += a.duration;
+                                                                continue;
+                                                            }
+                                                            merged.push({
+                                                                ...a,
+                                                                repeat: 1,
+                                                                lastAttemptNum: a.attempt_num,
+                                                                totalDuration: a.duration,
+                                                                originalIndex: i,
+                                                            });
+                                                        }
+                                                        return merged.map((attempt, idx) => {
+                                                            const statusMeta = getAttemptStatusMeta(attempt.status, t);
+                                                            const attemptTarget = attemptTargets[attempt.originalIndex] ?? null;
+                                                            const canDisableAttempt = attempt.status === 'failed' && !!attemptTarget?.can_disable_model;
+                                                            const sanitizedMsg = attempt.status === 'canceled' ? t('clientCanceled') : sanitizeErrorMessage(attempt.msg);
+
+                                                            return (
+                                                                <div
+                                                                    key={`${attempt.attempt_num || idx}-${attempt.channel_id}-${attempt.model_name}-${idx}`}
+                                                                    className={cn(
+                                                                        'text-xs p-2.5 rounded-xl border transition-colors flex flex-col gap-2',
+                                                                        statusMeta.containerClassName,
+                                                                    )}
+                                                                >
+                                                                    <div className="flex items-start gap-2">
+                                                                        <Badge
+                                                                            className={cn(
+                                                                                'h-5 shrink-0 px-1.5 text-[10px] font-bold uppercase shadow-none border-0',
+                                                                                statusMeta.badgeClassName,
+                                                                            )}
+                                                                        >
+                                                                            {statusMeta.label}
+                                                                        </Badge>
+                                                                        <div className="min-w-0 flex-1">
+                                                                            <div className="flex items-center gap-2">
+                                                                                <span className="font-semibold text-foreground">
+                                                                                    {formatLogChannelLabel(attempt.channel_name, attempt.protocol)}
+                                                                                </span>
+                                                                                <span className="text-muted-foreground truncate">
+                                                                                    ({attempt.model_name})
+                                                                                </span>
+                                                                                {attempt.sticky ? (
+                                                                                    <Pin className="size-3.5 shrink-0 text-amber-500" />
+                                                                                ) : null}
+                                                                                {attempt.repeat > 1 ? (
+                                                                                    <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-semibold tabular-nums">
+                                                                                        ×{attempt.repeat}
+                                                                                    </Badge>
+                                                                                ) : null}
+                                                                            </div>
+                                                                        </div>
+                                                                        <div className="ml-auto flex items-center gap-2 shrink-0">
+                                                                            <span className="text-muted-foreground tabular-nums font-mono">
+                                                                                {formatDuration(attempt.totalDuration)}
+                                                                            </span>
+                                                                            {canDisableAttempt ? (
+                                                                                <AttemptDisableButton
+                                                                                    target={attemptTarget}
+                                                                                    pending={isDisablePending(attemptTarget)}
+                                                                                    onDisable={onOpenDisableDialog}
+                                                                                />
+                                                                            ) : null}
+                                                                        </div>
+                                                                    </div>
+                                                                    {sanitizedMsg ? (
+                                                                        <div className={cn('pl-2 border-l-2 text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word', statusMeta.messageClassName)}>
+                                                                            {sanitizedMsg}
+                                                                        </div>
+                                                                    ) : null}
+                                                                </div>
+                                                            );
+                                                        });
+                                                    })()}
+                                                </div>
+                                            ) : null}
+                                        </div>
+                                    </motion.div>
+                                ) : null}
+                            </AnimatePresence>
+                        </div>
+                    ) : null}
+
+                    <div className="flex-1 min-h-0 overflow-hidden">
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-full min-h-0">
+                            <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
+                                <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
+                                    <Send className="size-4 text-green-500" />
+                                    <span className="text-sm font-medium text-card-foreground">{t('requestContent')}</span>
+                                    <Badge variant="secondary" className="ml-auto text-xs">
+                                        {formatCompactTokenCount(getHeadlineInputTokens(displayLog))} {t('tokens')}
+                                    </Badge>
+                                </div>
+                                <div className="flex-1 overflow-auto min-h-0">
+                                    {showContent ? (
+                                        <div className="animate-in fade-in duration-150">
+                                            <LogContent
+                                                kind="request"
+                                                content={displayLog.request_content}
+                                                requestPreview={displayLog.request_preview}
+                                                requestPreviewGapBytes={displayLog.request_preview_gap}
+                                                fallbackText={t('noRequestContent')}
+                                                isLoading={detailLoading}
+                                                parseDelay={0}
+                                            />
+                                        </div>
+                                    ) : null}
+                                </div>
+                            </div>
+                            <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
+                                <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
+                                    <MessageSquare className="size-4 text-purple-500" />
+                                    <span className="text-sm font-medium text-card-foreground">{t('responseContent')}</span>
+                                    <Badge variant="secondary" className="ml-auto text-xs">
+                                        {formatCompactTokenCount(displayLog.output_tokens)} {t('tokens')}
+                                    </Badge>
+                                    <OutputSpeedBadge speed={outputSpeed} />
+                                </div>
+                                <div className="flex-1 overflow-auto min-h-0">
+                                    {showContent ? (
+                                        <div className="animate-in fade-in duration-150">
+                                            <LogContent
+                                                kind="response"
+                                                content={displayLog.response_content}
+                                                fallbackText={t('noResponseContent')}
+                                                isLoading={detailLoading}
+                                                parseDelay={0}
+                                            />
+                                        </div>
+                                    ) : null}
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </MorphingDialogDescription>
+
+            <div className="flex flex-wrap items-center gap-3 md:gap-4 pt-4 mt-auto text-xs text-muted-foreground shrink-0">
+                <div className="flex items-center gap-1.5">
+                    <Clock className="size-3.5" style={{ color: brandColor }} />
+                    <span className="tabular-nums">{formatTime(log.time)}</span>
+                </div>
+                <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={displayLog.request_client_icon} />
+                <div className="flex items-center gap-1.5">
+                    <Zap className={cn('size-3.5 text-amber-500', displayLog.processing && 'animate-pulse')} />
+                    <span>
+                        {t('duration')}: {durationPairText(displayLog.ftut, liveElapsedMs, displayLog.use_time)}
+                    </span>
+                </div>
+            </div>
+        </MorphingDialogContent>
+    );
+}
+
+export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogSiteActionTargets | null }) {
     const t = useTranslations('log.card');
     const displayActualModelName = useMemo(
         () => log.actual_model_name?.trim() || log.request_model_name?.trim() || '',
@@ -570,14 +979,9 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
     const hasAttempts = (log.attempts?.length ?? 0) > 0;
     const hasMultipleAttempts = (log.attempts?.length ?? 0) > 1;
     const cacheHitRate = getCacheHitRate(log);
-    const [isDiagnosticExpanded, setIsDiagnosticExpanded] = useState(false);
     const [confirmDisableOpen, setConfirmDisableOpen] = useState(false);
     const [activeDisableTarget, setActiveDisableTarget] = useState<LogSiteActionTarget | null>(null);
     const [pendingDisableKey, setPendingDisableKey] = useState<string | null>(null);
-    const [detailLog, setDetailLog] = useState<RelayLog | null>(null);
-    const [detailLoading, setDetailLoading] = useState(false);
-    const [detailRequestID, setDetailRequestID] = useState(0);
-    const [isDetailOpen, setIsDetailOpen] = useState(false);
 
     const attemptTargets = siteTargets?.attempt_targets ?? [];
     const legacyErrorTarget = siteTargets?.legacy_error_target ?? null;
@@ -585,47 +989,19 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
     const diagnosticTitle = isClientCanceled ? cancellationMessage : hasAttempts ? t('retryDetails') : t('errorInfo');
     const diagnosticIcon = isClientCanceled ? CircleOff : hasAttempts ? RotateCw : AlertCircle;
     const DiagnosticIcon = diagnosticIcon;
-    const displayLog = detailLog ? {
-        ...detailLog,
-        ...log,
-        request_content: detailLog.request_content,
-        request_preview: detailLog.request_preview ?? log.request_preview,
-        request_preview_gap: detailLog.request_preview == null ? log.request_preview_gap : detailLog.request_preview_gap,
-        response_content: detailLog.response_content,
-    } : log;
     const liveElapsedMs = useLiveProcessingMs(log);
-    const outputSpeed = displayLog.processing
-        || displayLog.success === false
-        || displayLog.status_code === 499
-        || !!displayLog.error
+    const outputSpeed = log.processing
+        || log.success === false
+        || log.status_code === 499
+        || !!log.error
         ? null
-        : formatOutputSpeed(displayLog.output_tokens, displayLog.ftut, displayLog.use_time);
+        : formatOutputSpeed(log.output_tokens, log.ftut, log.use_time);
 
-    useEffect(() => {
-        if (detailRequestID === 0) return;
-        let cancelled = false;
-        getLogDetail(log.id)
-            .then((item) => {
-                if (!cancelled) setDetailLog(item);
-            })
-            .catch((error) => {
-                if (!cancelled) {
-                    toast.error(error instanceof Error ? error.message : 'Failed to load log detail');
-                }
-            })
-            .finally(() => {
-                if (!cancelled) setDetailLoading(false);
-            });
-        return () => {
-            cancelled = true;
-        };
-    }, [detailRequestID, log.id, log.processing]);
-
-    const openDisableDialog = (target: LogSiteActionTarget) => {
+    const openDisableDialog = useCallback((target: LogSiteActionTarget) => {
         if (!target.can_disable_model || target.model_disabled) return;
         setActiveDisableTarget(target);
         setConfirmDisableOpen(true);
-    };
+    }, []);
 
     const handleConfirmDisableOpenChange = (open: boolean) => {
         if (!open && disableMutation.isPending) return;
@@ -670,25 +1046,14 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
         );
     };
 
-    const isDisablePending = (target: LogSiteActionTarget | null) => {
+    const isDisablePending = useCallback((target: LogSiteActionTarget | null) => {
         if (!target || !pendingDisableKey) return false;
         return pendingDisableKey === makeDisableTargetKey(target);
-    };
+    }, [pendingDisableKey]);
 
     return (
         <TooltipProvider>
-            <MorphingDialog
-                open={isDetailOpen}
-                onOpenChange={(open) => {
-                    setIsDetailOpen(open);
-                    if (open) {
-                        if (!detailLog && !detailLoading) {
-                            setDetailLoading(true);
-                            setDetailRequestID((value) => value + 1);
-                        }
-                    }
-                }}
-            >
+            <MorphingDialog>
                 <MorphingDialogTrigger
                     className={cn(
                         'rounded-3xl border bg-card w-full text-left',
@@ -801,275 +1166,25 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
                 </MorphingDialogTrigger>
 
                 <MorphingDialogContainer>
-                    <MorphingDialogContent className="relative w-[calc(100vw-2rem)] md:w-[80vw] bg-card text-card-foreground px-6 py-4 rounded-3xl h-[calc(100vh-2rem)] flex flex-col overflow-hidden">
-                        <MorphingDialogClose className="top-4 right-5 text-muted-foreground hover:text-foreground transition-colors" />
-                        <MorphingDialogTitle className="mb-3 flex min-w-0 items-start gap-3 pr-14 text-sm md:pr-16">
-                            <div className="flex min-w-0 flex-1 items-center gap-2">
-                                <ModelAvatar size={28} />
-                                <span className="font-semibold text-card-foreground truncate">{log.request_model_name}</span>
-                                <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
-                                {log.processing ? (
-                                    <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                        <Loader2 className="size-3 animate-spin" />
-                                        {t('processing')}
-                                    </Badge>
-                                ) : hasMultipleAttempts ? (
-                                    <RetryBadgeWithTooltip
-                                        channelName={formatLogChannelLabel(log.channel_name, log.protocol)}
-                                        brandColor={brandColor}
-                                        attempts={log.attempts!}
-                                    />
-                                ) : (
-                                    <Badge
-                                        variant="secondary"
-                                        className="shrink-0 text-xs px-1.5 py-0"
-                                        style={{ backgroundColor: `${brandColor}15`, color: brandColor }}
-                                    >
-                                        {formatLogChannelLabel(log.channel_name, log.protocol)}
-                                    </Badge>
-                                )}
-                                <span className="text-muted-foreground truncate">{displayActualModelName}</span>
-                                {log.attempts?.some((attempt) => attempt.sticky) ? (
-                                    <Pin className="size-3.5 shrink-0 text-amber-500" />
-                                ) : null}
-                            </div>
-                            <WSModeBadge log={log} />
-                        </MorphingDialogTitle>
-
-                        <MorphingDialogDescription className="flex-1 min-h-0" disableLayoutAnimation>
-                            <div className="flex flex-col min-h-0 h-full gap-4">
-                                {showDiagnosticPanel ? (
-                                    <div
-                                        className={cn(
-                                            'flex-initial min-h-0 flex flex-col rounded-2xl border overflow-hidden max-h-[40%]',
-                                            hasError
-                                                ? 'bg-destructive/5 border-destructive/20'
-                                                : 'bg-secondary/30 border-border/50',
-                                        )}
-                                    >
-                                        <div
-                                            className={cn(
-                                                'flex items-center gap-2 px-3 py-2.5 shrink-0 cursor-pointer select-none hover:bg-muted/50 transition-colors',
-                                                hasError && 'hover:bg-destructive/10',
-                                            )}
-                                            onClick={() => setIsDiagnosticExpanded(!isDiagnosticExpanded)}
-                                        >
-                                            <DiagnosticIcon className={cn('size-4', hasError ? 'text-destructive' : 'text-muted-foreground')} />
-                                            <span className={cn('text-sm font-medium', hasError ? 'text-destructive' : 'text-secondary-foreground')}>
-                                                {diagnosticTitle}
-                                            </span>
-                                            <div className="ml-auto flex items-center gap-2">
-                                                {hasAttempts ? (
-                                                    <Badge
-                                                        variant="outline"
-                                                        className={cn(
-                                                            'text-xs border-0',
-                                                            hasError
-                                                                ? 'bg-destructive/10 text-destructive'
-                                                                : 'bg-secondary text-secondary-foreground',
-                                                        )}
-                                                    >
-                                                        {log.total_attempts || log.attempts!.length} {t('attempts')}
-                                                    </Badge>
-                                                ) : null}
-                                                {isDiagnosticExpanded ? (
-                                                    <ChevronUp className="size-4 text-muted-foreground" />
-                                                ) : (
-                                                    <ChevronDown className="size-4 text-muted-foreground" />
-                                                )}
-                                            </div>
-                                        </div>
-
-                                        <AnimatePresence initial={false}>
-                                            {isDiagnosticExpanded ? (
-                                                <motion.div
-                                                    initial={{ height: 0, opacity: 0 }}
-                                                    animate={{ height: 'auto', opacity: 1 }}
-                                                    exit={{ height: 0, opacity: 0 }}
-                                                    transition={{ duration: 0.2, ease: 'easeInOut' }}
-                                                    className="overflow-hidden flex flex-col min-h-0"
-                                                >
-                                                    <div className="flex-1 overflow-auto p-2.5 md:p-3 flex flex-col gap-4">
-                                                        {hasError ? (
-                                                            <div className="relative pl-1">
-                                                                <div className="absolute right-0 top-0">
-                                                                    <CopyIconButton
-                                                                        text={log.error ?? ''}
-                                                                        className="p-1 rounded-md text-destructive/60 hover:text-destructive hover:bg-destructive/10 transition-colors"
-                                                                        copyIconClassName="size-4"
-                                                                        checkIconClassName="size-4"
-                                                                    />
-                                                                </div>
-                                                                <p className="text-sm text-destructive whitespace-pre-wrap wrap-break-word pr-8 leading-relaxed">
-                                                                    {sanitizeErrorMessage(log.error)}
-                                                                </p>
-                                                                {!hasAttempts && legacyErrorTarget ? (
-                                                                    <div className="mt-3 flex justify-end">
-                                                                        <AttemptDisableButton
-                                                                            target={legacyErrorTarget}
-                                                                            pending={isDisablePending(legacyErrorTarget)}
-                                                                            onDisable={openDisableDialog}
-                                                                        />
-                                                                    </div>
-                                                                ) : null}
-                                                            </div>
-                                                        ) : null}
-
-                                                        {hasAttempts ? (
-                                                            <div className="flex flex-col gap-2">
-                                                                {(() => {
-                                                                    const attemptsArr = log.attempts!;
-                                                                    const merged: Array<MergedAttempt & { originalIndex: number }> = [];
-                                                                    for (let i = 0; i < attemptsArr.length; i++) {
-                                                                        const a = attemptsArr[i];
-                                                                        const last = merged[merged.length - 1];
-                                                                        if (
-                                                                            last
-                                                                            && last.channel_id === a.channel_id
-                                                                            && last.channel_key_id === a.channel_key_id
-                                                                            && last.model_name === a.model_name
-                                                                            && last.protocol === a.protocol
-                                                                            && last.status === a.status
-                                                                            && (last.msg ?? '') === (a.msg ?? '')
-                                                                        ) {
-                                                                            last.repeat += 1;
-                                                                            last.lastAttemptNum = a.attempt_num;
-                                                                            last.totalDuration += a.duration;
-                                                                            continue;
-                                                                        }
-                                                                        merged.push({
-                                                                            ...a,
-                                                                            repeat: 1,
-                                                                            lastAttemptNum: a.attempt_num,
-                                                                            totalDuration: a.duration,
-                                                                            originalIndex: i,
-                                                                        });
-                                                                    }
-                                                                    return merged.map((attempt, idx) => {
-                                                                        const statusMeta = getAttemptStatusMeta(attempt.status, t);
-                                                                        const attemptTarget = attemptTargets[attempt.originalIndex] ?? null;
-                                                                        const canDisableAttempt = attempt.status === 'failed' && !!attemptTarget?.can_disable_model;
-                                                                        const sanitizedMsg = attempt.status === 'canceled' ? t('clientCanceled') : sanitizeErrorMessage(attempt.msg);
-
-                                                                        return (
-                                                                            <div
-                                                                                key={`${attempt.attempt_num || idx}-${attempt.channel_id}-${attempt.model_name}-${idx}`}
-                                                                                className={cn(
-                                                                                    'text-xs p-2.5 rounded-xl border transition-colors flex flex-col gap-2',
-                                                                                    statusMeta.containerClassName,
-                                                                                )}
-                                                                            >
-                                                                                <div className="flex items-start gap-2">
-                                                                                    <Badge
-                                                                                        className={cn(
-                                                                                            'h-5 shrink-0 px-1.5 text-[10px] font-bold uppercase shadow-none border-0',
-                                                                                            statusMeta.badgeClassName,
-                                                                                        )}
-                                                                                    >
-                                                                                        {statusMeta.label}
-                                                                                    </Badge>
-                                                                                    <div className="min-w-0 flex-1">
-                                                                                        <div className="flex items-center gap-2">
-                                                                                            <span className="font-semibold text-foreground">
-                                                                                                {formatLogChannelLabel(attempt.channel_name, attempt.protocol)}
-                                                                                            </span>
-                                                                                            <span className="text-muted-foreground truncate">
-                                                                                                ({attempt.model_name})
-                                                                                            </span>
-                                                                                            {attempt.sticky ? (
-                                                                                                <Pin className="size-3.5 shrink-0 text-amber-500" />
-                                                                                            ) : null}
-                                                                                            {attempt.repeat > 1 ? (
-                                                                                                <Badge variant="outline" className="h-5 px-1.5 text-[10px] font-semibold tabular-nums">
-                                                                                                    ×{attempt.repeat}
-                                                                                                </Badge>
-                                                                                            ) : null}
-                                                                                        </div>
-                                                                                    </div>
-                                                                                    <div className="ml-auto flex items-center gap-2 shrink-0">
-                                                                                        <span className="text-muted-foreground tabular-nums font-mono">
-                                                                                            {formatDuration(attempt.totalDuration)}
-                                                                                        </span>
-                                                                                        {canDisableAttempt ? (
-                                                                                            <AttemptDisableButton
-                                                                                                target={attemptTarget}
-                                                                                                pending={isDisablePending(attemptTarget)}
-                                                                                                onDisable={openDisableDialog}
-                                                                                            />
-                                                                                        ) : null}
-                                                                                    </div>
-                                                                                </div>
-                                                                                {sanitizedMsg ? (
-                                                                                    <div className={cn('pl-2 border-l-2 text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word', statusMeta.messageClassName)}>
-                                                                                        {sanitizedMsg}
-                                                                                    </div>
-                                                                                ) : null}
-                                                                            </div>
-                                                                        );
-                                                                    });
-                                                                })()}
-                                                            </div>
-                                                        ) : null}
-                                                    </div>
-                                                </motion.div>
-                                            ) : null}
-                                        </AnimatePresence>
-                                    </div>
-                                ) : null}
-
-                                <div className="flex-1 min-h-0 overflow-hidden">
-                                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4 h-full min-h-0">
-                                        <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
-                                            <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
-                                                <Send className="size-4 text-green-500" />
-                                                <span className="text-sm font-medium text-card-foreground">{t('requestContent')}</span>
-                                                <Badge variant="secondary" className="ml-auto text-xs">
-                                                    {formatCompactTokenCount(getHeadlineInputTokens(displayLog))} {t('tokens')}
-                                                </Badge>
-                                            </div>
-                                            <div className="flex-1 overflow-auto min-h-0">
-                                                <LogContent
-                                                    kind="request"
-                                                    content={displayLog.request_content}
-                                                    requestPreview={displayLog.request_preview}
-                                                    requestPreviewGapBytes={displayLog.request_preview_gap}
-                                                    fallbackText={t('noRequestContent')}
-                                                    isLoading={detailLoading}
-                                                />
-                                            </div>
-                                        </div>
-                                        <div className="flex flex-col rounded-2xl border border-border bg-muted/30 overflow-hidden min-h-0">
-                                            <div className="flex items-center gap-2 px-3 md:px-4 py-2.5 md:py-3 border-b border-border bg-muted/50 shrink-0">
-                                                <MessageSquare className="size-4 text-purple-500" />
-                                                <span className="text-sm font-medium text-card-foreground">{t('responseContent')}</span>
-                                                <Badge variant="secondary" className="ml-auto text-xs">
-                                                    {formatCompactTokenCount(displayLog.output_tokens)} {t('tokens')}
-                                                </Badge>
-                                                <OutputSpeedBadge speed={outputSpeed} />
-                                            </div>
-                                            <div className="flex-1 overflow-auto min-h-0">
-                                                <LogContent kind="response" content={displayLog.response_content} fallbackText={t('noResponseContent')} isLoading={detailLoading} />
-                                            </div>
-                                        </div>
-                                    </div>
-                                </div>
-                            </div>
-                        </MorphingDialogDescription>
-
-                        <div className="flex flex-wrap items-center gap-3 md:gap-4 pt-4 mt-auto text-xs text-muted-foreground shrink-0">
-                            <div className="flex items-center gap-1.5">
-                                <Clock className="size-3.5" style={{ color: brandColor }} />
-                                <span className="tabular-nums">{formatTime(log.time)}</span>
-                            </div>
-                            <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={displayLog.request_client_icon} />
-                            <div className="flex items-center gap-1.5">
-                                <Zap className={cn('size-3.5 text-amber-500', displayLog.processing && 'animate-pulse')} />
-                                <span>
-                                    {t('duration')}: {durationPairText(displayLog.ftut, liveElapsedMs, displayLog.use_time)}
-                                </span>
-                            </div>
-                        </div>
-                    </MorphingDialogContent>
+                    <LogDetailDialog
+                        log={log}
+                        ModelAvatar={ModelAvatar}
+                        brandColor={brandColor}
+                        displayActualModelName={displayActualModelName}
+                        requestAPIKeyName={requestAPIKeyName}
+                        liveElapsedMs={liveElapsedMs}
+                        outputSpeed={outputSpeed}
+                        hasError={hasError}
+                        hasAttempts={hasAttempts}
+                        hasMultipleAttempts={hasMultipleAttempts}
+                        showDiagnosticPanel={showDiagnosticPanel}
+                        diagnosticTitle={diagnosticTitle}
+                        DiagnosticIcon={DiagnosticIcon}
+                        attemptTargets={attemptTargets}
+                        legacyErrorTarget={legacyErrorTarget}
+                        isDisablePending={isDisablePending}
+                        onOpenDisableDialog={openDisableDialog}
+                    />
                 </MorphingDialogContainer>
             </MorphingDialog>
             {activeDisableTarget?.can_disable_model ? (
@@ -1097,4 +1212,4 @@ export function LogCard({ log, siteTargets }: { log: RelayLog; siteTargets: LogS
             ) : null}
         </TooltipProvider>
     );
-}
+});
