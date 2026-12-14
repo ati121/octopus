@@ -169,7 +169,7 @@ function MorphingDialogTrigger({
   // "flash" the trigger back into its original position during internal re-layouts.
   // To make this robust, we render a non-motion placeholder (still in layout flow)
   // instead of the motion trigger while open.
-  if (isOpen) {
+  if (isOpen && !disableLayoutAnimation) {
     return (
       <div
         ref={triggerRefProp ?? triggerRef}
@@ -303,6 +303,10 @@ function MorphingDialogContent({
     <motion.div
       ref={containerRef}
       layoutId={disableLayoutAnimation ? undefined : `dialog-${uniqueId}`}
+      initial={disableLayoutAnimation ? { opacity: 0, scale: 0.98 } : undefined}
+      animate={disableLayoutAnimation ? { opacity: 1, scale: 1 } : undefined}
+      exit={disableLayoutAnimation ? { opacity: 0, scale: 0.98 } : undefined}
+      transition={disableLayoutAnimation ? { duration: 0.16, ease: 'easeOut' } : undefined}
       className={cn('overflow-hidden', className)}
       style={style}
       role='dialog'
@@ -346,6 +350,7 @@ function MorphingDialogContainer({ children }: MorphingDialogContainerProps) {
             initial={{ opacity: 0 }}
             animate={{ opacity: 1 }}
             exit={{ opacity: 0 }}
+            transition={disableLayoutAnimation ? { duration: 0.16, ease: 'easeOut' } : undefined}
           />
           <div className='fixed inset-0 z-50 flex items-center justify-center'>
             {children}
