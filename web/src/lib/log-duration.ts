@@ -48,27 +48,40 @@ export function durationPairText(ftutMs: number, liveMs: number | null, useTimeM
     return formatDurationPair(firstTokenMs, useTimeMs);
 }
 
-// 流式请求用首字后的生成时长计算；非流式只有整条请求耗时，按下限显示。
-// 首字到结束不足 1 秒时不显示；非流式至少 1000 Token 且总耗时至少 1 秒。
+const MAX_OUTPUT_TOKENS_PER_SECOND = 10_000;
+
+function getOutputSpeed(
+    outputTokens: number,
+    firstTokenMs: number,
+    totalMs: number,
+): { tokensPerSecond: number; lowerBound: boolean } | null {
+    if (!Number.isFinite(outputTokens) || outputTokens <= 0) return null;
+    if (!Number.isFinite(firstTokenMs) || firstTokenMs < 0) return null;
+    if (!Number.isFinite(totalMs) || totalMs <= 0 || firstTokenMs > totalMs) return null;
+
+    // 参照 Magpie，短时间内集中返回的内容可能在等待首字时就已生成。
+    const generationMs = totalMs - firstTokenMs;
+    const likelyBuffered = generationMs < 1000 && firstTokenMs > 4 * generationMs;
+    if (firstTokenMs > 0 && generationMs >= 100 && !likelyBuffered) {
+        const tokensPerSecond = outputTokens * 1000 / generationMs;
+        if (tokensPerSecond <= MAX_OUTPUT_TOKENS_PER_SECOND) {
+            return { tokensPerSecond, lowerBound: false };
+        }
+    }
+
+    // 非流式或生成时间不可靠时，把首字等待计入总耗时，给出速度下限。
+    if (outputTokens < 1000 || totalMs < 1000) return null;
+    const tokensPerSecond = outputTokens * 1000 / totalMs;
+    if (tokensPerSecond > MAX_OUTPUT_TOKENS_PER_SECOND) return null;
+    return { tokensPerSecond, lowerBound: true };
+}
+
 export function outputSpeedTokensPerSecond(
     outputTokens: number,
     firstTokenMs: number,
     totalMs: number,
 ): number | null {
-    if (!Number.isFinite(outputTokens) || outputTokens <= 0) return null;
-    if (!Number.isFinite(firstTokenMs) || firstTokenMs < 0) return null;
-    if (!Number.isFinite(totalMs) || totalMs <= 0) return null;
-
-    if (firstTokenMs === 0) {
-        if (outputTokens < 1000 || totalMs < 1000) return null;
-        return outputTokens * 1000 / totalMs;
-    }
-
-    if (totalMs <= firstTokenMs) return null;
-
-    const generationMs = totalMs - firstTokenMs;
-    if (generationMs < 1000) return null;
-    return outputTokens * 1000 / generationMs;
+    return getOutputSpeed(outputTokens, firstTokenMs, totalMs)?.tokensPerSecond ?? null;
 }
 
 export function formatOutputSpeed(
@@ -76,8 +89,8 @@ export function formatOutputSpeed(
     firstTokenMs: number,
     totalMs: number,
 ): string | null {
-    const speed = outputSpeedTokensPerSecond(outputTokens, firstTokenMs, totalMs);
+    const speed = getOutputSpeed(outputTokens, firstTokenMs, totalMs);
     if (speed == null) return null;
-    if (firstTokenMs === 0) return `≥${Math.floor(speed)} tok/s`;
-    return `${Math.round(speed)} tok/s`;
+    if (speed.lowerBound) return `≥${Math.floor(speed.tokensPerSecond)} tok/s`;
+    return `${Math.round(speed.tokensPerSecond)} tok/s`;
 }

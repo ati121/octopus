@@ -246,10 +246,44 @@ test('输出速度按首字后的生成时长计算', () => {
     assert.equal(formatOutputSpeed(1200, 680, 5360), '256 tok/s');
 });
 
-test('首字到结束不足一秒时隐藏输出速度', () => {
-    assert.equal(outputSpeedTokensPerSecond(1200, 680, 1679), null);
-    assert.equal(formatOutputSpeed(1200, 680, 1680), '1200 tok/s');
+test('流式请求从首字后 100 毫秒起计速，总耗时可以不足一秒', () => {
+    assert.equal(formatOutputSpeed(10, 300, 399), null);
+    assert.equal(formatOutputSpeed(10, 300, 400), '100 tok/s');
+    assert.equal(outputSpeedTokensPerSecond(500, 300, 550), 2000);
+    assert.equal(formatOutputSpeed(500, 300, 550), '2000 tok/s');
+    assert.equal(formatOutputSpeed(1200, 680, 1679), '1201 tok/s');
+});
+
+test('生成不足一秒时，首字等待超过生成耗时四倍才判为疑似集中返回', () => {
+    assert.equal(formatOutputSpeed(200, 3996, 4995), '200 tok/s');
+    assert.equal(formatOutputSpeed(200, 3997, 4996), null);
+    assert.equal(formatOutputSpeed(392, 8200, 8455), null);
+    assert.equal(formatOutputSpeed(100, 8200, 9200), '100 tok/s');
+});
+
+test('流式集中返回时，符合整次请求计速条件的只显示速度下限', () => {
+    assert.equal(formatOutputSpeed(999, 9500, 10000), null);
+    assert.equal(outputSpeedTokensPerSecond(1200, 9500, 10000), 120);
+    assert.equal(formatOutputSpeed(1200, 9500, 10000), '≥120 tok/s');
+    assert.equal(formatOutputSpeed(1000, 990, 1000), '≥1000 tok/s');
+});
+
+test('实测速度与整次请求速度下限均以每秒一万 Token 为上限', () => {
+    assert.equal(formatOutputSpeed(1000, 100, 200), '10000 tok/s');
+    assert.equal(formatOutputSpeed(1001, 100, 200), null);
+    assert.equal(formatOutputSpeed(10001, 500, 1500), '≥6667 tok/s');
+    assert.equal(formatOutputSpeed(10000, 0, 1000), '≥10000 tok/s');
+    assert.equal(formatOutputSpeed(10001, 0, 1000), null);
+});
+
+test('输出 Token 或计时无效时跳过速度计算', () => {
     assert.equal(formatOutputSpeed(0, 680, 5360), null);
+    assert.equal(formatOutputSpeed(1200, -1, 2000), null);
+    assert.equal(formatOutputSpeed(1200, 2001, 2000), null);
+    assert.equal(formatOutputSpeed(1200, 0, 0), null);
+    assert.equal(formatOutputSpeed(NaN, 300, 550), null);
+    assert.equal(formatOutputSpeed(1200, Infinity, 2000), null);
+    assert.equal(formatOutputSpeed(1200, 300, Infinity), null);
 });
 
 test('非流式速度以完整请求耗时计算并标为下限', () => {
