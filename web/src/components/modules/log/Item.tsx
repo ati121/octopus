@@ -249,24 +249,15 @@ function formatLogChannelLabel(channelName: string, protocol?: string | null): s
     return resolvedProtocol ? `${baseName}/${resolvedProtocol}` : baseName;
 }
 
-// 投影渠道命名 "站点/账号/分组-端点后缀"，Anthropic 端点的 input_tokens 不含 cache_read。
-function isAnthropicChannel(channelName: string, protocol?: string | null): boolean {
-    const explicitProtocol = normalizeLogProtocol(protocol);
-    if (explicitProtocol) return explicitProtocol === 'Anthropic';
-    return inferLegacyLogChannel(channelName).protocol === 'Anthropic';
-}
-
 function getHeadlineInputTokens(log: RelayLog) {
     if (!hasCacheTokens(log)) return log.input_tokens;
-    const cacheRead = log.cache_read_tokens ?? 0;
-    const cacheWrite = log.cache_write_tokens ?? 0;
-    // OpenAI 等语义：input 已含 cache_read（必然 input ≥ cache_read），减去命中得新输入；
-    // Anthropic：input 不含 cache_read，绝不减（含恢复对话等 input ≥ cache_read 的情况）；
-    // 数值兜底：input < cache_read 时即便误判为含缓存语义也不减，避免畸形上游归零。
-    const dedupedInput = !isAnthropicChannel(log.channel_name, log.protocol) && log.input_tokens >= cacheRead
-        ? log.input_tokens - cacheRead
+    const cacheRead = Math.max(0, log.cache_read_tokens ?? 0);
+    // 后端已把各协议（含 Anthropic）的 input_tokens 归一化为总输入：
+    // cache_read 与 cache_write 都包含在内，减去命中即得新输入，写入无需再加。
+    // 数值兜底：input < cache_read 的异常日志不强行相减，避免归零。
+    return log.input_tokens >= cacheRead
+        ? Math.max(0, log.input_tokens - cacheRead)
         : log.input_tokens;
-    return Math.max(0, dedupedInput + cacheWrite);
 }
 
 function getCacheHitRate(log: RelayLog) {

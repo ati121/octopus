@@ -411,13 +411,10 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 		relayLog.Ftut = int(m.FirstTokenTime.Sub(m.StartTime).Milliseconds())
 	}
 
-	// Relay logs preserve the upstream protocol's reported input semantics for
-	// their existing per-request cache breakdown. Aggregated stats use the
-	// normalized total input above.
+	// Relay logs store the normalized total input, which includes cache read
+	// and cache write tokens for every upstream protocol. The cache breakdown
+	// below lets readers subtract cache hits to derive the new-input figure.
 	relayLog.InputTokens = int(m.Stats.InputToken)
-	if m.InternalResponse != nil && m.InternalResponse.Usage != nil && m.InternalResponse.Usage.PromptTokens > 0 {
-		relayLog.InputTokens = int(m.InternalResponse.Usage.PromptTokens)
-	}
 	relayLog.OutputTokens = int(m.Stats.OutputToken)
 	relayLog.BillInputTokens = m.BillInputTokens
 	relayLog.CacheReadTokens = m.CacheReadTokens
