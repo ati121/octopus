@@ -42,7 +42,6 @@ import {
     Microsoft,
     KwaiKAT,
     LongCat,
-    ModelIcon,
     Kolors,
     SenseNova,
 } from '@lobehub/icons';
@@ -134,7 +133,7 @@ const MODEL_ICON_PATTERNS: ModelIconConfig[] = [
     // Alibaba - Qwen series
     { prefixes: ['qwen', 'qwq', 'alibaba'], Avatar: Qwen.Avatar, color: '#6B4EFF' },
     // Zhipu - GLM series
-    { prefixes: ['glm', 'chatglm', 'zhipu', 'z-ai'], Avatar: Zhipu.Avatar, color: '#3C5BFC' },
+    { prefixes: ['glm', 'chatglm', 'zhipu', 'z-ai', 'zai'], Avatar: Zhipu.Avatar, color: '#3C5BFC' },
     // MiniMax series
     { prefixes: ['minimax', 'abab'], Avatar: Minimax.Avatar, color: '#1A1A2E' },
     // Moonshot/Kimi series
@@ -162,7 +161,7 @@ const MODEL_ICON_PATTERNS: ModelIconConfig[] = [
     { prefixes: ['azure'], Avatar: Azure.Avatar, color: '#0078D4' },
     { prefixes: ['aws', 'amazon', 'bedrock'], Avatar: Aws.Avatar, color: '#FF9900' },
     { prefixes: ['volcengine'], Avatar: Volcengine.Avatar, color: '#3370FF' },
-    { prefixes: ['siliconflow'], Avatar: SiliconCloud.Avatar, color: '#7C3AED' },
+    { prefixes: ['siliconflow', 'siliconcloud'], Avatar: SiliconCloud.Avatar, color: '#7C3AED' },
     // Audio / media models
     { prefixes: ['cosyvoice', 'sensevoice'], Avatar: Alibaba.Avatar, color: '#1677FF' },
     { prefixes: ['kolors', 'kwai-kolors'], Avatar: Kolors.Avatar, color: '#FF6B35' },
@@ -194,24 +193,53 @@ const MODEL_ICON_PATTERNS: ModelIconConfig[] = [
 // instead of the library's plain gray default.
 const UNKNOWN_MODEL_AVATAR = createOfficialOrgAvatar('/model-icons/llm-fallback.png', '#FFFFFF');
 
-/** Mirror ModelIcon's own keyword matching so detection cannot drift from rendering. */
-function lobeHubHasMapping(modelName: string): boolean {
+/**
+ * Mirror ModelIcon's keyword matching, but require keyword hits to respect word boundaries.
+ * Without this, a gateway segment like `commandcode` matches Cohere's `command` keyword.
+ */
+function lobeHubKeywordMatches(keyword: string, model: string): boolean {
+    const re = new RegExp(keyword, 'gi');
+    let match: RegExpExecArray | null;
+    while ((match = re.exec(model)) !== null) {
+        const text = match[0];
+        if (text.length === 0) {
+            re.lastIndex += 1;
+            continue;
+        }
+        const start = match.index;
+        const end = start + text.length;
+        const before = start > 0 ? model[start - 1] : '';
+        const after = end < model.length ? model[end] : '';
+        const startsAtBoundary = !/[a-z0-9]/i.test(text[0]) || start === 0 || !/[a-z0-9]/i.test(before);
+        const endsAtBoundary = !/[a-z0-9]/i.test(text[text.length - 1])
+            || end === model.length
+            || !/[a-z]/i.test(after)
+            || /^[a-z]\d/i.test(model.slice(end));
+        if (startsAtBoundary && endsAtBoundary) return true;
+    }
+    return false;
+}
+
+function findLobeHubMapping(modelName: string) {
     const model = modelName.toLowerCase();
-    return modelMappings.some(({ keywords }) =>
-        keywords.some((keyword) => new RegExp(keyword, 'i').test(model)),
+    return modelMappings.find(({ keywords }) =>
+        keywords.some((keyword) => lobeHubKeywordMatches(keyword, model)),
     );
 }
 
 const fallbackAvatarCache = new Map<string, AvatarComponent>();
 
 function getFallbackAvatar(modelName: string): AvatarComponent {
-    if (!lobeHubHasMapping(modelName)) return UNKNOWN_MODEL_AVATAR;
+    const mapping = findLobeHubMapping(modelName);
+    if (!mapping) return UNKNOWN_MODEL_AVATAR;
 
     const cachedAvatar = fallbackAvatarCache.get(modelName);
     if (cachedAvatar) return cachedAvatar;
 
+    const { Icon, props } = mapping;
     const FallbackModelAvatar = memo(function FallbackModelAvatar({ className, shape, size, style }: ComponentProps<typeof OpenAI.Avatar>) {
-        return <ModelIcon className={className} model={modelName} shape={shape} size={size} style={style} type="avatar" />;
+        const Avatar = Icon.Avatar;
+        return <Avatar {...props} className={className} shape={shape} size={size} style={style} />;
     });
     fallbackAvatarCache.set(modelName, FallbackModelAvatar);
     return FallbackModelAvatar;
@@ -222,23 +250,35 @@ function getFallbackAvatar(modelName: string): AvatarComponent {
  * @param modelName - The name of the model
  * @returns Object containing Avatar component and brand color
  */
+/** Whether `prefix` appears in `name` as a path/word boundary (e.g. `armor/commandcode-deepseek-...`). */
+function hasPrefixedToken(name: string, prefix: string): boolean {
+    let index = name.indexOf(prefix);
+    while (index !== -1) {
+        const startsAtBoundary = index === 0 || /[/._:-]/.test(name[index - 1]);
+        const rest = name.slice(index + prefix.length);
+        // A prefix must end at a word boundary too: `command-r` matches Cohere,
+        // but `commandcode-...` is a gateway name and must not. Version suffixes
+        // such as `deepseekv3` / `deepseekr1` stay accepted.
+        const endsAtBoundary = prefix.endsWith('-') || rest === '' || !/^[a-z]/.test(rest) || /^[a-z]\d/.test(rest);
+        if (startsAtBoundary && endsAtBoundary) return true;
+        index = name.indexOf(prefix, index + 1);
+    }
+    return false;
+}
+
+/** Split a model name into delimiter-separated words for regex pattern matching. */
+function splitModelTokens(lowerName: string): string[] {
+    return lowerName.split(/[/\-._:]+/).filter(Boolean);
+}
+
 export function getModelIcon(modelName: string): { Avatar: AvatarComponent; color: string } {
-    // Extract the part after the first '/' if it exists
-    // e.g., "qwen/gpt-5.2" -> "gpt-5.2"
     const lowerFullName = modelName.toLowerCase();
-    const nameToMatch = modelName.includes('/') ? modelName.split('/')[1] : modelName;
-    const lowerName = nameToMatch.toLowerCase();
-    const providerSegments = lowerFullName.split('/').slice(0, -1);
+    const tokens = splitModelTokens(lowerFullName);
     for (const { prefixes, patterns, Avatar, color } of MODEL_ICON_PATTERNS) {
-        const prefixMatch = prefixes.some(prefix =>
-            lowerName.startsWith(prefix) ||
-            lowerFullName.startsWith(prefix) ||
-            providerSegments.some((segment) => segment.startsWith(prefix))
-        );
+        const prefixMatch = prefixes.some(prefix => hasPrefixedToken(lowerFullName, prefix));
         const patternMatch = patterns?.some(pattern =>
-            pattern.test(lowerName) ||
             pattern.test(lowerFullName) ||
-            providerSegments.some((segment) => pattern.test(segment))
+            tokens.some((token) => pattern.test(token))
         );
         if (prefixMatch || patternMatch) {
             return { Avatar, color };
