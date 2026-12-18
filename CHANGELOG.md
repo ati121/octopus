@@ -1,5 +1,9 @@
 # 更新日志
 
+## 未发布
+
+- 修复 `/v1/responses` 同协议转发时丢失历史明文 `reasoning` 的问题。保留 `summary` 和 `content` 的原始分段、顺序及对应的工具调用，避免下游因历史不一致而重复发送完整上下文。入站未提供推理内容时不补写。
+
 ## v2.0.38 - 2026-12-16
 
 - 修复带网关前缀的模型图标误判。例如 `armor/commandcode-deepseek-...`、`armor/commandcode-zai-glm-5.3-flash` 此前因 `commandcode` 命中 Cohere 的 `command` 关键字而显示 Cohere 图标；现在前缀与关键字都按路径、连字符等词边界匹配，正确显示 DeepSeek、智谱等对应图标。

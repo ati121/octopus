@@ -23,7 +23,7 @@ func (ra *relayAttempt) runPipeline(ctx context.Context, out *axon.Outbound, exe
 	ra.responseCollected.Store(false)
 	ra.metrics.ResetAttemptResponse()
 	ra.deferredStreamPayload = nil
-	native, err := axon.NativeRequest(ctx, ra.internalRequest)
+	native, err := out.PrepareRequest(ctx, ra.internalRequest)
 	if err != nil {
 		return 0, err
 	}

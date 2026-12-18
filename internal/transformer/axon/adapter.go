@@ -1,5 +1,5 @@
 // Package axon connects Octopus routing and observation to AxonHub transformers.
-// All wire-format parsing and conversion is performed by the pinned llm module.
+// Protocol conversion and transport are handled by the pinned llm module.
 package axon
 
 import (
@@ -94,6 +94,22 @@ func (i *Inbound) SetCollector(collect func(context.Context) (*model.InternalLLM
 }
 
 func (o *Outbound) Configure(base, key string) error { return o.configure(base, key) }
+
+// PrepareRequest builds the per-attempt request for both Pipeline and WireRequest.
+func (o *Outbound) PrepareRequest(ctx context.Context, view *model.InternalLLMRequest) (*llm.Request, error) {
+	r, err := NativeRequest(ctx, view)
+	if err != nil {
+		return nil, err
+	}
+	if o.Kind == 1 && r.APIFormat == llm.APIFormatOpenAIResponse {
+		// Exact replay has already merged history into RawInputItems. RawBody
+		// still describes only the latest turn.
+		if err := preserveResponsesReasoning(r, view.OpenAIRawInputItems()); err != nil {
+			return nil, err
+		}
+	}
+	return r, nil
+}
 
 // ProjectRequest attaches relay state without serializing the protocol object.
 func ProjectRequest(r *llm.Request, format model.APIFormat, raw []byte) (*model.InternalLLMRequest, error) {
@@ -339,7 +355,7 @@ func (o *Outbound) WireRequest(ctx context.Context, view *model.InternalLLMReque
 	if err := o.configure(base, key); err != nil {
 		return nil, err
 	}
-	r, err := NativeRequest(ctx, view)
+	r, err := o.PrepareRequest(ctx, view)
 	if err != nil {
 		return nil, err
 	}
@@ -402,7 +418,7 @@ func (o *Outbound) TransformResponse(ctx context.Context, r *http.Response) (*mo
 
 // ResponsesPayload is used by the existing Octopus WebSocket session transport.
 func ResponsesPayload(ctx context.Context, view *model.InternalLLMRequest) ([]byte, error) {
-	r, err := NativeRequest(ctx, view)
+	r, err := NewOutbound(1).PrepareRequest(ctx, view)
 	if err != nil {
 		return nil, err
 	}
