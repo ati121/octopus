@@ -1,6 +1,6 @@
 # 更新日志
 
-## 未发布
+## v2.0.42 - 2026-12-20
 
 - 修复 `/v1/responses` 同协议转发时丢弃或剥离第三方非 `gAAA*` 密文推理项（如 `opencode-go/muse-ember-1.1` 的 base64url `encrypted_content`）的问题。同协议下原样保留非 OpenAI、非 Anthropic/Gemini 且非空白的 `encrypted_content` 及原推理项字段，避免下游因历史缺失触发整包重发；继续拦截 Anthropic、Gemini 跨厂商签名与空白签名，OpenAI `gAAA*` 仍交由 AxonHub 结构化处理。
 
