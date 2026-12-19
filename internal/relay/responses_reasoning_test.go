@@ -16,14 +16,33 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-func TestHandlerResponsesReasoningHistory(t *testing.T) {
+func setupResponsesReasoningRoute(t *testing.T, baseURL string) *model.Channel {
+	t.Helper()
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
-	t.Cleanup(func() {
-		if err := op.SettingSetString(model.SettingKeyUpstreamGlobalParamOverride, `{}`); err != nil {
-			t.Error(err)
-		}
-	})
+	channel := &model.Channel{
+		Name:       "mixed",
+		Type:       outbound.OutboundTypeOpenAIChat,
+		Enabled:    true,
+		BaseUrls:   []model.BaseUrl{{URL: baseURL + "/v1"}},
+		Model:      "upstream",
+		ModelTypes: model.ChannelModelTypes{"upstream": outbound.OutboundTypeOpenAIResponse},
+		Keys:       []model.ChannelKey{{Enabled: true, ChannelKey: "test"}},
+	}
+	if err := op.ChannelCreate(channel, ctx); err != nil {
+		t.Fatal(err)
+	}
+	group := &model.Group{Name: "alias", Mode: model.GroupModeFailover}
+	if err := op.GroupCreate(group, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := op.GroupItemAdd(&model.GroupItem{GroupID: group.ID, ChannelID: channel.ID, ModelName: channel.Model, Weight: 1}, ctx); err != nil {
+		t.Fatal(err)
+	}
+	return channel
+}
+
+func TestHandlerResponsesReasoningHistory(t *testing.T) {
 	wires := make(chan []byte, 1)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost || r.URL.Path != "/v1/responses" {
@@ -49,25 +68,12 @@ data: {"type":"response.completed","response":{"id":"resp_1","object":"response"
 	}))
 	defer server.Close()
 
-	channel := &model.Channel{
-		Name:       "mixed",
-		Type:       outbound.OutboundTypeOpenAIChat,
-		Enabled:    true,
-		BaseUrls:   []model.BaseUrl{{URL: server.URL + "/v1"}},
-		Model:      "upstream",
-		ModelTypes: model.ChannelModelTypes{"upstream": outbound.OutboundTypeOpenAIResponse},
-		Keys:       []model.ChannelKey{{Enabled: true, ChannelKey: "test"}},
-	}
-	if err := op.ChannelCreate(channel, ctx); err != nil {
-		t.Fatal(err)
-	}
-	group := &model.Group{Name: "alias", Mode: model.GroupModeFailover}
-	if err := op.GroupCreate(group, ctx); err != nil {
-		t.Fatal(err)
-	}
-	if err := op.GroupItemAdd(&model.GroupItem{GroupID: group.ID, ChannelID: channel.ID, ModelName: channel.Model, Weight: 1}, ctx); err != nil {
-		t.Fatal(err)
-	}
+	channel := setupResponsesReasoningRoute(t, server.URL)
+	t.Cleanup(func() {
+		if err := op.SettingSetString(model.SettingKeyUpstreamGlobalParamOverride, `{}`); err != nil {
+			t.Error(err)
+		}
+	})
 
 	const summary = `{"type":"reasoning","id":"rs_1","encrypted_content":null,"summary":[{"type":"summary_text","text":"one"},{"type":"summary_text","text":" two"}]}`
 	const content = `{"type":"reasoning","summary":[],"content":[{"type":"reasoning_text","text":"probe"}]}`
