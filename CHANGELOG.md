@@ -1,5 +1,9 @@
 # 更新日志
 
+## 未发布
+
+- 修复 `/v1/responses` 同协议转发时丢弃或剥离第三方非 `gAAA*` 密文推理项（如 `opencode-go/muse-ember-1.1` 的 base64url `encrypted_content`）的问题。同协议下原样保留非 OpenAI、非 Anthropic/Gemini 且非空白的 `encrypted_content` 及原推理项字段，避免下游因历史缺失触发整包重发；继续拦截 Anthropic、Gemini 跨厂商签名与空白签名，OpenAI `gAAA*` 仍交由 AxonHub 结构化处理。
+
 ## v2.0.41 - 2026-12-19
 
 - 修复 `/v1/responses` 流式转发时思考文字延迟显示的问题。升级 AxonHub `llm` 至 `cd252cae9fdc`，带 `item_id` 的思考增量随到随发，无需等到签名、正文或工具调用出现。保留各推理项的 ID、顺序和签名。

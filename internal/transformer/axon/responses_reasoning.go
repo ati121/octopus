@@ -1,6 +1,7 @@
 package axon
 
 import (
+	"bytes"
 	"encoding/json"
 	"slices"
 	"strings"
@@ -10,9 +11,11 @@ import (
 	"github.com/tidwall/gjson"
 )
 
-// AxonHub's Responses outbound emits only signed reasoning from Messages.
-// Give its native input merger the plaintext items at their original positions
-// so that content, summary parts and IDs survive without rebuilding the body.
+// AxonHub's Responses outbound emits only OpenAI-signed (gAAA*) reasoning from
+// Messages. Give its native input merger plaintext items and opaque non-OpenAI
+// Responses encrypted items at their original positions so content, summary
+// parts, IDs and third-party encrypted_content survive without rebuilding the
+// body, while still blocking cross-provider (Anthropic/Gemini) and blank seals.
 func preserveResponsesReasoning(req *llm.Request, input json.RawMessage) error {
 	if len(input) == 0 || !slices.ContainsFunc(req.Messages, hasUnsignedReasoning) {
 		return nil
@@ -25,13 +28,12 @@ func preserveResponsesReasoning(req *llm.Request, input json.RawMessage) error {
 		kind := item.Get("type").String()
 		switch kind {
 		case "reasoning":
-			signature := item.Get("encrypted_content").String()
-			if shared.DecodeOpenAIEncryptedContent(&signature) != nil {
-				continue // The structured transformer owns valid encrypted items.
-			}
-			raw, err := plaintextReasoning(item)
+			raw, handled, err := preservedReasoningItem(item)
 			if err != nil {
 				return err
+			}
+			if !handled {
+				continue // The structured transformer owns OpenAI-signed items.
 			}
 			if len(raw) == 0 {
 				omitted = append(omitted, i)
@@ -44,7 +46,11 @@ func preserveResponsesReasoning(req *llm.Request, input json.RawMessage) error {
 			}
 		}
 	}
-	if len(fragments) == 0 {
+	hasExistingRaw := req.ProviderExtensions != nil &&
+		req.ProviderExtensions.OpenAIResponses != nil &&
+		req.ProviderExtensions.OpenAIResponses.Request != nil &&
+		len(req.ProviderExtensions.OpenAIResponses.Request.RawInputItems) > 0
+	if len(fragments) == 0 && !hasExistingRaw {
 		return nil
 	}
 
@@ -112,18 +118,50 @@ func interleavedToolOutputs(req *llm.Request, items []gjson.Result) []llm.OpenAI
 	return results
 }
 
+func reasoningEncryptedContent(item gjson.Result) (string, bool) {
+	if field := item.Get("encrypted_content"); field.Exists() {
+		return field.String(), field.Type == gjson.String
+	}
+	var value string
+	var ok bool
+	item.ForEach(func(key, field gjson.Result) bool {
+		if strings.EqualFold(key.String(), "encrypted_content") {
+			value = field.String()
+			ok = field.Type == gjson.String
+			return false
+		}
+		return true
+	})
+	return value, ok
+}
+
+func preservedReasoningItem(item gjson.Result) (json.RawMessage, bool, error) {
+	if signature, ok := reasoningEncryptedContent(item); ok && strings.TrimSpace(signature) != "" {
+		switch shared.GuessSignatureProvider(signature).Provider {
+		case shared.ProviderOpenAI:
+			return nil, false, nil
+		case shared.ProviderAnthropic, shared.ProviderGemini:
+			// Strip cross-provider signatures below; drop the item if no plaintext remains.
+		default:
+			return json.RawMessage(item.Raw), true, nil
+		}
+	}
+	raw, err := plaintextReasoning(item)
+	return raw, true, err
+}
+
 func plaintextReasoning(item gjson.Result) (json.RawMessage, error) {
 	if !item.Get("summary.0").Exists() && !item.Get("content.0").Exists() && item.Get("content").Type != gjson.String {
 		return nil, nil
 	}
-	// Never replay an unrecognized signature, including empty strings. Keep
-	// explicit nulls and all original plaintext fields.
+	// Never replay cross-provider or blank signatures. Keep explicit nulls and
+	// all original plaintext fields.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(item.Raw), &fields); err != nil {
 		return nil, err
 	}
 	for key, value := range fields {
-		if strings.EqualFold(key, "encrypted_content") && string(value) != "null" {
+		if strings.EqualFold(key, "encrypted_content") && !bytes.Equal(bytes.TrimSpace(value), []byte("null")) {
 			delete(fields, key)
 		}
 	}
