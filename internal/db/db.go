@@ -90,6 +90,7 @@ func InitDB(dbType, dsn string, debug bool) error {
 		&model.GroupHealthSnapshot{},
 		&model.GroupHealthAttempt{},
 		&model.WSResponseAffinity{},
+		&model.VideoTask{},
 		&model.SiteChannelOutlierState{},
 		&migrate.MigrationRecord{},
 	}

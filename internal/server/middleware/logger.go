@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"strings"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/utils/log"
@@ -20,6 +21,13 @@ func Logger(cfg LoggerConfig) gin.HandlerFunc {
 		start := time.Now()
 		path := c.Request.URL.Path
 		query := c.Request.URL.RawQuery
+		// 仅记录视频路由模板，避免访问日志保留任务 ID 或下载参数。
+		if strings.HasPrefix(path, "/v1/videos/") || path == "/v1/videos" {
+			path, query = c.FullPath(), ""
+			if path == "" {
+				path = "/v1/videos"
+			}
+		}
 		c.Next()
 
 		latency := time.Since(start)

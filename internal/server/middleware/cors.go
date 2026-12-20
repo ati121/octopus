@@ -12,9 +12,9 @@ import (
 func Cors() gin.HandlerFunc {
 	config := cors.DefaultConfig()
 	config.AllowCredentials = true
-	config.AllowMethods = []string{"GET", "POST", "PUT", "DELETE", "OPTIONS"}
-	config.AllowHeaders = []string{"*"}
-	config.ExposeHeaders = []string{"Content-Disposition"}
+	config.AllowMethods = []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"}
+	config.AllowHeaders = []string{"*", "Authorization", "X-Api-Key", "Content-Type", "Range", "If-Range", "If-Match", "If-None-Match", "If-Modified-Since", "If-Unmodified-Since"}
+	config.ExposeHeaders = []string{"Content-Disposition", "Accept-Ranges", "Content-Range", "ETag", "Retry-After"}
 	// CORS 白名单:
 	// - 为空: 不允许跨域
 	// - "*": 允许所有来源

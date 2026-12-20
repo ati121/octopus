@@ -39,6 +39,16 @@ func decodeBody(t *testing.T, request *http.Request) map[string]any {
 
 func ptr(s string) *string { return &s }
 
+func TestApplyParamOverridesPreservesIntegers(t *testing.T) {
+	request := newJSONRequest(t, `{"seed":9007199254740993,"config":{"keep":true}}`)
+	if err := ApplyParamOverrides(request, []byte(`{"config":{"id":9223372036854775807}}`), []byte(`{"seed":1} {}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := string(readBody(t, request)); got != `{"config":{"id":9223372036854775807,"keep":true},"seed":9007199254740993}` {
+		t.Fatalf("unexpected merged body: %s", got)
+	}
+}
+
 // 深合并：嵌套对象只覆盖命中的子键，其余子键保留。
 func TestApplyParamOverrideDeepMergesNestedObject(t *testing.T) {
 	request := newJSONRequest(t, `{"model":"claude","thinking":{"type":"enabled","budget_tokens":1024}}`)

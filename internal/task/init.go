@@ -17,6 +17,7 @@ const (
 	TaskSiteSync          = "site_sync"
 	TaskSiteCheckin       = "site_checkin"
 	TaskWSAffinityCleanup = "ws_affinity_cleanup"
+	TaskVideoCleanup      = "video_task_cleanup"
 )
 
 func Init() {
@@ -56,6 +57,13 @@ func Init() {
 	}
 	statsSaveInterval := time.Duration(statsSaveIntervalMinutes) * time.Minute
 	Register(TaskStatsSave, statsSaveInterval, false, op.StatsSaveDBTask)
+	Register(TaskVideoCleanup, time.Hour, false, func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		if err := op.VideoTaskCleanup(ctx, time.Now()); err != nil {
+			log.Warnf("video task cleanup failed: %v", err)
+		}
+	})
 	Register(TaskWSAffinityCleanup, 10*time.Minute, false, func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()

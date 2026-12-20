@@ -51,8 +51,8 @@ func ApplyParamOverrides(request *http.Request, overrides ...[]byte) error {
 	}
 
 	// 非 JSON 对象请求体（multipart、JSON 数组、null 等）原样恢复，不视为错误。
-	var bodyMap map[string]any
-	if err := json.Unmarshal(body, &bodyMap); err != nil || bodyMap == nil {
+	bodyMap := decodeOverrideObject(body)
+	if bodyMap == nil {
 		setBody(body)
 		return nil
 	}
@@ -67,6 +67,17 @@ func ApplyParamOverrides(request *http.Request, overrides ...[]byte) error {
 	return nil
 }
 
+// 保留 seed 等 64 位整数的原始精度；和 Unmarshal 一样拒绝尾随的第二个值。
+func decodeOverrideObject(data []byte) map[string]any {
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.UseNumber()
+	var obj map[string]any
+	if d.Decode(&obj) != nil || len(bytes.TrimSpace(data[d.InputOffset():])) != 0 {
+		return nil
+	}
+	return obj
+}
+
 // mergeOverrideLayers 依次解析各层覆盖并深合并成一个 map，后者覆盖前者。
 // 空白层、非 JSON 对象层与空对象层被静默跳过，与既有的宽容行为一致。
 // 每次调用都重新解析，因此返回的 map 不会与其它请求共享嵌套引用。
@@ -76,8 +87,8 @@ func mergeOverrideLayers(overrides [][]byte) map[string]any {
 		if strings.TrimSpace(string(override)) == "" {
 			continue
 		}
-		var layer map[string]any
-		if err := json.Unmarshal(override, &layer); err != nil || len(layer) == 0 {
+		layer := decodeOverrideObject(override)
+		if len(layer) == 0 {
 			continue
 		}
 		if merged == nil {
