@@ -54,6 +54,13 @@ export interface LogSiteActionTargets {
     legacy_error_target?: LogSiteActionTarget | null;
 }
 
+export interface RelayLogVideo {
+    status: 'pending' | 'queued' | 'in_progress' | 'completed' | 'failed' | 'canceled' | 'deleted' | 'expired' | 'unconfirmed';
+    progress?: number;
+    submission_ms: number;
+    estimated?: boolean;
+}
+
 export interface RelayLog extends LogTiming {
     id: number;
     time: number;                // 时间戳
@@ -82,6 +89,7 @@ export interface RelayLog extends LogTiming {
     status_code?: number;        // 终态诊断状态码，客户端取消为 499
     success?: boolean;           // 是否成功完成
     processing: boolean;         // 是否仍在等待上游响应
+    video?: RelayLogVideo;
     attempts?: ChannelAttempt[]; // 所有尝试记录
     total_attempts?: number;     // 总尝试次数
     used_ws?: boolean;           // 是否使用了上游WebSocket
@@ -326,6 +334,11 @@ export function useLogs(options: UseLogsOptions = {}) {
         staleTime: 0,
         refetchOnMount: 'always',
         refetchOnWindowFocus: streamEnabled,
+        // 筛选结果没有 SSE；连接中断时也只刷新已有视频的本地日志。
+        refetchInterval: (query) => {
+            if (!query.state.data?.pages.some((page) => page.logs.some((log) => log.processing && log.video))) return false;
+            return streamEnabled && isConnected ? 30000 : 5000;
+        },
     });
 
     const logs = useMemo(() => {
@@ -417,7 +430,9 @@ export function useLogs(options: UseLogsOptions = {}) {
 
                                 const firstPage = old.pages[0] ?? { logs: [], has_more: false, next_cursor: null };
                                 const prepended = [log, ...firstPage.logs];
-                                const nextFirstPage = { ...firstPage, logs: prepended.slice(0, pageSize) };
+                                // 长视频生成期间，后续普通请求不应把仍在计时的卡片挤出已加载列表。
+                                const kept = prepended.filter((item, i) => i < pageSize || (item.video && item.processing));
+                                const nextFirstPage = { ...firstPage, logs: kept };
                                 if (prepended.length > pageSize && old.pages.length > 1) {
                                     queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filters) });
                                 }

@@ -18,9 +18,9 @@ func videoTaskHash(id string) string {
 }
 
 // 只允许新增，避免不同上游返回相同 ID 时覆盖已有任务。
-func VideoTaskCreate(ctx context.Context, id string, task model.VideoTask) error {
+func VideoTaskCreate(ctx context.Context, id string, task *model.VideoTask) error {
 	task.TaskIDHash = videoTaskHash(id)
-	return db.GetDB().WithContext(ctx).Create(&task).Error
+	return db.GetDB().WithContext(ctx).Create(task).Error
 }
 
 func VideoTaskGet(ctx context.Context, owner int, id string) (*model.VideoTask, error) {

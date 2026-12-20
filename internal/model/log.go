@@ -69,6 +69,14 @@ type RelayLogRedaction struct {
 	Hits            []RelayLogRedactionHit `json:"hits,omitempty"`
 }
 
+// RelayLogVideo 只公开异步任务的显示信息，不包含任务 ID、提示词或媒体地址。
+type RelayLogVideo struct {
+	Status       string `json:"status"`
+	Progress     int    `json:"progress,omitempty"`
+	SubmissionMs int    `json:"submission_ms"`
+	Estimated    bool   `json:"estimated,omitempty"` // 上游缺少有效起止时间，按本地观测计时
+}
+
 type RelayLog struct {
 	ID                   int64               `json:"id" gorm:"primaryKey;autoIncrement:false"` // Snowflake ID
 	Time                 int64               `json:"time"`                                     // 时间戳（秒）
@@ -98,6 +106,7 @@ type RelayLog struct {
 	StatusCode           int                 `json:"status_code,omitempty" gorm:"-"`           // 终态诊断状态码，客户端取消为 499
 	Success              bool                `json:"success" gorm:"not null;default:false"`    // 是否成功，便于状态筛选索引
 	Processing           bool                `json:"processing" gorm:"-"`                      // 是否仍在等待上游响应（仅实时日志）
+	Video                *RelayLogVideo      `json:"video,omitempty" gorm:"-"`                 // 异步视频生成状态
 	Attempts             []ChannelAttempt    `json:"attempts" gorm:"serializer:json"`          // 所有尝试记录
 	TotalAttempts        int                 `json:"total_attempts"`                           // 总尝试次数
 	UsedWS               bool                `json:"used_ws" gorm:"default:false"`             // 是否使用了上游WebSocket

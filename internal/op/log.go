@@ -271,6 +271,11 @@ func appendRelayLogRecent(relayLog model.RelayLog) {
 	defer relayLogRecentLock.Unlock()
 	for i := len(relayLogRecent) - 1; i >= 0; i-- {
 		if relayLogRecent[i].ID == relayLog.ID {
+			// 长视频完成时可能已有 200 条更新的请求，按完成顺序保留它。
+			if relayLog.Video != nil && !relayLog.Processing && relayLogRecent[i].Processing {
+				copy(relayLogRecent[i:], relayLogRecent[i+1:])
+				i = len(relayLogRecent) - 1
+			}
 			relayLogRecent[i] = relayLog
 			pruneFinishedRelayLogsLocked()
 			return

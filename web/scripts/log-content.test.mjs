@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { getLogContentPreview, getLogPreview, requestPreviewMarker, splitTextChunks, textBoundary } from '../src/components/modules/log/content-preview.ts';
-import { durationPairText, formatOutputSpeed, liveLogElapsedMs, observeLogTiming, outputSpeedTokensPerSecond } from '../src/lib/log-duration.ts';
+import { durationPairText, formatOutputSpeed, liveLogElapsedMs, observeLogTiming, outputSpeedTokensPerSecond, videoDurationText } from '../src/lib/log-duration.ts';
 
 test('最近的用户输入不被系统提示、工具结果或更早的对话替代', () => {
     assert.equal(getLogContentPreview({ messages: [
@@ -236,6 +236,15 @@ test('长文本按自然换行分块不增删空行且不拆分无换行长行',
 
     const singleLongLine = 'z'.repeat(6000);
     assert.deepEqual(splitTextChunks(singleLongLine, 1200), [singleLongLine]);
+});
+
+test('视频计时跨分钟后显示分秒，完成时使用上游耗时', () => {
+    const minutes = (m, s) => `${m}分${s}秒`;
+    const running = observeLogTiming({ time: 100, elapsed_ms: 59900, processing: true }, 5000);
+    assert.equal(videoDurationText(liveLogElapsedMs(running, 5000), minutes), '59.9s');
+    assert.equal(videoDurationText(liveLogElapsedMs(running, 5500), minutes), '1分0秒');
+    const done = { ...running, processing: false, use_time: 298000 };
+    assert.equal(videoDurationText(liveLogElapsedMs(done, 350000) ?? done.use_time, minutes), '4分58秒');
 });
 
 test('首字前显示等待时间，首字后固定首字并刷新总耗时', () => {

@@ -179,7 +179,7 @@ func CreateVideo(c *gin.Context) {
 	span := iter.StartAttempt(ch.ID, key.ID, ch.Name)
 	// An accepted job can incur a charge even if reading its response fails.
 	// Select a healthy route up front, then submit exactly once.
-	status, err := route.create(c, input, metrics)
+	submission, status, err := route.create(c, input, metrics)
 	local := redact.IsFailClosed(err) || status == http.StatusInternalServerError && !c.Writer.Written()
 	switch {
 	case err == nil:
@@ -203,19 +203,33 @@ func CreateVideo(c *gin.Context) {
 		key.StatusCode, key.LastUseTimeStamp = status, time.Now().Unix()
 		_ = op.ChannelKeyUpdate(key)
 	}
-	metrics.SaveWithChannelStats(ctx, err == nil, err, iter.Attempts(), !local)
+	if err != nil {
+		metrics.SaveWithChannelStats(ctx, false, err, iter.Attempts(), !local)
+		return
+	}
+	// Register before returning the ID: a client can query immediately after POST.
+	entry := metrics.recordRequest(ctx, true, nil, iter.Attempts(), true)
+	videoLogs.start(submission, entry)
+	writeVideoMetadata(c, submission.response, submission.data)
 }
 
-func (route videoRoute) create(c *gin.Context, input *axon.VideoInput, metrics *RelayMetrics) (int, error) {
+type videoSubmission struct {
+	task     model.VideoTask
+	id       string
+	response *http.Response
+	data     []byte
+}
+
+func (route videoRoute) create(c *gin.Context, input *axon.VideoInput, metrics *RelayMetrics) (*videoSubmission, int, error) {
 	ctx, cancel := context.WithTimeoutCause(c.Request.Context(), time.Duration(relayRequestTimeoutSeconds())*time.Second, errRequestTimeout)
 	defer cancel()
 	out, err := openai.NewOutboundTransformer(route.base, route.key.ChannelKey)
 	if err != nil {
-		return 500, errors.New("invalid video channel")
+		return nil, 500, errors.New("invalid video channel")
 	}
 	wire, err := input.CreateRequest(ctx, out, route.model)
 	if err != nil {
-		return 500, errors.New("cannot construct video request")
+		return nil, 500, errors.New("cannot construct video request")
 	}
 	route.applyEndpointPath(wire, "")
 	view := &transformerModel.InternalLLMRequest{Request: *input.Native}
@@ -228,26 +242,26 @@ func (route videoRoute) create(c *gin.Context, input *axon.VideoInput, metrics *
 		channel: route.channel,
 	}
 	if err := attempt.applyParamOverrideToWire(wire); err != nil {
-		return 500, errors.New("cannot apply video parameters")
+		return nil, 500, errors.New("cannot apply video parameters")
 	}
 	var vault *redact.Vault
 	if enabled, opts, _ := attempt.redactDecision(); enabled {
 		vault = op.NewRedactVault()
 		if err := attempt.applyOutboundRedaction(wire, vault, opts, false); err != nil {
-			return redactionHTTPStatus(err), err
+			return nil, redactionHTTPStatus(err), err
 		}
 	}
 	if err := input.EncodeMultipart(wire); err != nil {
-		return 500, errors.New("cannot encode video form")
+		return nil, 500, errors.New("cannot encode video form")
 	}
 	res, err := route.send(ctx, wire)
 	if err != nil {
-		return 502, err
+		return nil, 502, err
 	}
 	defer res.Body.Close()
 	data, err := readVideoMetadata(res)
 	if err != nil {
-		return 502, err
+		return nil, 502, err
 	}
 	if vault != nil {
 		restored, counts, unresolved := redact.RestoreJSON(vault, data)
@@ -260,22 +274,21 @@ func (route videoRoute) create(c *gin.Context, input *axon.VideoInput, metrics *
 	}
 	if res.StatusCode >= 400 {
 		writeVideoMetadata(c, res, data)
-		return res.StatusCode, fmt.Errorf("video upstream returned HTTP %d", res.StatusCode)
+		return nil, res.StatusCode, fmt.Errorf("video upstream returned HTTP %d", res.StatusCode)
 	}
 	var job videoMetadata
 	if json.Unmarshal(data, &job) != nil || !videoTaskID.MatchString(job.ID) {
-		return 502, errors.New("invalid video task response")
+		return nil, 502, errors.New("invalid video task response")
 	}
 	// Finish the binding even when the client disconnects after acceptance.
 	saveCtx, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 	defer stop()
-	err = op.VideoTaskCreate(saveCtx, job.ID, model.VideoTask{
+	task := model.VideoTask{
 		APIKeyID: metrics.APIKeyID, RequestModel: metrics.RequestModel, UpstreamModel: route.model,
 		ChannelID: route.channel.ID, ChannelKeyID: route.key.ID, RouteHash: route.fingerprint(), ExpiresAt: job.ExpiresAt,
-	})
-	if err != nil {
-		return 500, errors.New("video may already have been created; could not save task binding")
 	}
-	writeVideoMetadata(c, res, data)
-	return res.StatusCode, nil
+	if err := op.VideoTaskCreate(saveCtx, job.ID, &task); err != nil {
+		return nil, 500, errors.New("video may already have been created; could not save task binding")
+	}
+	return &videoSubmission{task: task, id: job.ID, response: res, data: data}, res.StatusCode, nil
 }

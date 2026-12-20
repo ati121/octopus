@@ -6,6 +6,7 @@ import (
 
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/relay"
 	"github.com/bestruirui/octopus/internal/utils/log"
 )
 
@@ -18,9 +19,11 @@ const (
 	TaskSiteCheckin       = "site_checkin"
 	TaskWSAffinityCleanup = "ws_affinity_cleanup"
 	TaskVideoCleanup      = "video_task_cleanup"
+	TaskVideoTracking     = "video_task_tracking"
 )
 
 func Init() {
+	Register(TaskVideoTracking, 5*time.Second, false, relay.PollPendingVideos)
 	// 注册基础URL延迟任务
 	Register(TaskBaseUrlDelay, 24*time.Hour, true, ChannelBaseUrlDelayTask)
 

@@ -153,15 +153,23 @@ func relayVideoTask(c *gin.Context, content bool) {
 		}
 		saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
 		defer cancel()
-		if deleting && (res.StatusCode == http.StatusNoContent || job.Deleted != nil && *job.Deleted) {
+		deleted := deleting && (res.StatusCode == http.StatusNoContent || job.Deleted != nil && *job.Deleted)
+		if deleted {
 			err = op.VideoTaskDelete(saveCtx, task.ID)
 		} else if job.ExpiresAt > 0 && job.ExpiresAt != task.ExpiresAt {
 			err = op.VideoTaskSetExpiry(saveCtx, task.ID, job.ExpiresAt)
+		}
+		if deleted {
+			videoLogs.observe(task, id, videoObservation{status: "deleted"}, "")
+		} else if !deleting {
+			videoLogs.observe(task, id, observeVideo(data), res.Header.Get("Retry-After"))
 		}
 		if err != nil {
 			videoError(c, 500, "cannot update video binding")
 			return
 		}
+	} else if !content && c.Request.Method == http.MethodGet && res.Header.Get("Retry-After") != "" {
+		videoLogs.observe(task, id, videoObservation{}, res.Header.Get("Retry-After"))
 	}
 	writeVideoMetadata(c, res, data)
 }

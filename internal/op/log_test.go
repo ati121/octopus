@@ -291,6 +291,20 @@ func TestRelayLogListCursorReturnsNextCursorWithoutTotal(t *testing.T) {
 	}
 }
 
+func TestRelayLogRetainsJustFinishedVideoAfterBusyPeriod(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+	id := RelayLogStart(model.RelayLog{Time: 1, Video: &model.RelayLogVideo{Status: "queued"}})
+	for i := range relayLogRecentMaxSize {
+		_ = RelayLogAdd(nil, model.RelayLog{ID: int64(i + 1), Time: int64(i + 2), Success: true})
+	}
+	_ = RelayLogUpdate(nil, model.RelayLog{ID: id, Time: 1, Success: true, Video: &model.RelayLogVideo{Status: "completed"}})
+	entry, err := RelayLogGet(nil, id)
+	if err != nil || entry.Processing || !entry.Success || len(relayLogRecent) != relayLogRecentMaxSize {
+		t.Fatalf("video evicted on completion: %+v, %v", entry, err)
+	}
+}
+
 func TestRelayLogClearKeepsActiveAndCapsCompleted(t *testing.T) {
 	resetRelayLogStateForTest()
 	activeID := RelayLogStart(model.RelayLog{Time: 1, RequestModelName: "active"})

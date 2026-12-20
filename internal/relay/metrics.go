@@ -23,8 +23,7 @@ type RelayMetrics struct {
 	StartTime         time.Time
 	LogID             int64
 
-	// logSaved 标记本次请求是否已经写入终态。StartLog 会把记录挂进 op 的在途表，
-	// 只有 SaveWithChannelStats 会把它摘掉，因此需要这个标记给兜底清理判重。
+	// 请求已结算（已写入终态或由异步视频任务接管），避免兜底重复结算。
 	logSaved bool
 
 	// 首字记录首个有效输出实际写出客户端的时间。
@@ -264,6 +263,14 @@ func (m *RelayMetrics) FinalizeIfUnsaved(ctx context.Context, err error) {
 }
 
 func (m *RelayMetrics) SaveWithChannelStats(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt, updateChannelStats bool) {
+	entry := m.recordRequest(ctx, success, err, attempts, updateChannelStats)
+	if logErr := op.RelayLogUpdate(ctx, entry); logErr != nil {
+		log.Warnf("failed to finalize relay log: %v", logErr)
+	}
+}
+
+// 请求统计只结算一次。异步视频受理后继续更新同一条日志，不重复计入调用量。
+func (m *RelayMetrics) recordRequest(ctx context.Context, success bool, err error, attempts []model.ChannelAttempt, updateChannelStats bool) model.RelayLog {
 	m.logSaved = true
 	duration := time.Since(m.StartTime)
 
@@ -335,7 +342,7 @@ func (m *RelayMetrics) SaveWithChannelStats(ctx context.Context, success bool, e
 		}
 	}
 
-	m.saveLog(ctx, success, err, duration, attempts, logChannelID, logChannelName)
+	return m.buildLog(ctx, success, err, duration, attempts, logChannelID, logChannelName)
 }
 
 // enrichChannelAttemptProtocols fills the protocol from the outbound type the
@@ -412,7 +419,7 @@ func finalLogChannel(attempts []model.ChannelAttempt) (int, string) {
 	return 0, ""
 }
 
-func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) {
+func (m *RelayMetrics) buildLog(ctx context.Context, success bool, err error, duration time.Duration, attempts []model.ChannelAttempt, channelID int, channelName string) model.RelayLog {
 	actualModel := m.ActualModel
 	if actualModel == "" {
 		actualModel = m.RequestModel
@@ -484,16 +491,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 
 	setRelayLogOutcome(ctx, &relayLog, success, err)
 	m.maskLogErrors(&relayLog)
-
-	var logErr error
-	if m.LogID != 0 {
-		logErr = op.RelayLogUpdate(ctx, relayLog)
-	} else {
-		logErr = op.RelayLogAdd(ctx, relayLog)
-	}
-	if logErr != nil {
-		log.Warnf("failed to finalize relay log: %v", logErr)
-	}
+	return relayLog
 }
 
 func updateFinalChannelUsageStats(channelID int, metrics model.StatsMetrics) {

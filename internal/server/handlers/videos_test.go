@@ -117,6 +117,122 @@ func (f *videoFixture) request(t *testing.T, caller model.APIKey, method, path, 
 
 const videoBody = `{"model":"movie","prompt":"sunset","seconds":8,"size":"1280x720","input_reference":["a.png","b.png"],"generate_audio":true,"seed":9007199254740993,"extra_body":{"ratio":"16:9"}}`
 
+func videoLogEvent(t *testing.T, events <-chan model.RelayLog) model.RelayLog {
+	t.Helper()
+	select {
+	case entry := <-events:
+		return entry
+	default:
+		t.Fatal("missing video log event")
+		return model.RelayLog{}
+	}
+}
+
+func TestVideoLogFollowsGeneration(t *testing.T) {
+	const path = "/v1/videos/private.video-1"
+	var submissions, queries atomic.Int32
+	f := setupVideos(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/videos":
+			submissions.Add(1)
+			w.WriteHeader(202)
+			io.WriteString(w, `{"id":"private.video-1","status":"queued","created_at":1797792362}`)
+		case "GET " + path:
+			switch queries.Add(1) {
+			case 1:
+				w.WriteHeader(503)
+			case 2:
+				io.WriteString(w, `{"id":"wrong","status":"completed"}`)
+			case 3:
+				io.WriteString(w, `{"id":"private.video-1","status":"in_progress","progress":64}`)
+			case 4:
+				io.WriteString(w, `{"id":"private.video-1","status":"queued","progress":10}`)
+			case 5:
+				io.WriteString(w, `{"id":"private.video-1","status":"completed","completed_at":1797792660,"url":"https://example.invalid/signed"}`)
+			default:
+				io.WriteString(w, `{"id":"private.video-1","status":"in_progress"}`)
+			}
+		case "GET " + path + "/content":
+			io.WriteString(w, "video")
+		default:
+			t.Error("unexpected upstream call")
+		}
+	}, outbound.OutboundTypeOpenAIChat)
+	before := op.RelayLogInFlightLen()
+	stats := op.StatsAPIKeyGet(f.owner.ID)
+	events := op.RelayLogSubscribeWithContent(false)
+	defer op.RelayLogUnsubscribe(events)
+	f.request(t, f.owner, "POST", "/v1/videos", videoBody, nil, 202)
+	start, queued := videoLogEvent(t, events), videoLogEvent(t, events)
+	if !start.Processing || !queued.Processing || queued.Success || queued.ID != start.ID || queued.Video == nil || queued.Video.Status != "queued" || op.RelayLogInFlightLen() != before+1 {
+		t.Fatalf("POST finalized too early: %+v", queued)
+	}
+	if err := op.RelayLogClear(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, f.other, "GET", path, "", nil, 404)
+	for _, code := range []int{503, 502, 200, 200} {
+		f.request(t, f.owner, "GET", path, "", nil, code)
+	}
+	progress := videoLogEvent(t, events)
+	if !progress.Processing || progress.ID != queued.ID || progress.Video.Status != "in_progress" || progress.Video.Progress != 64 || len(events) != 0 {
+		t.Fatalf("unexpected progress event: %+v", progress)
+	}
+	f.request(t, f.owner, "GET", path, "", nil, 200)
+	done := videoLogEvent(t, events)
+	if done.Processing || !done.Success || done.ID != queued.ID || done.Video.Status != "completed" || done.Video.Estimated || done.UseTime != 298000 || done.Video.SubmissionMs != queued.Video.SubmissionMs {
+		t.Fatalf("unexpected completion: %+v", done)
+	}
+	f.request(t, f.owner, "GET", path, "", nil, 200)
+	f.request(t, f.owner, "GET", path+"/content", "", nil, 200)
+	if len(events) != 0 || submissions.Load() != 1 || op.RelayLogInFlightLen() != before || op.StatsAPIKeyGet(f.owner.ID).RequestSuccess != stats.RequestSuccess+1 {
+		t.Fatal("query/download reopened the task or counted a second request")
+	}
+	detail, err := op.RelayLogGet(t.Context(), done.ID)
+	if err != nil || detail.Processing || detail.UseTime != 298000 || len(detail.Attempts) != 1 || detail.RequestAPIKeyName != "owner" || detail.ChannelId != f.channel.ID || detail.Video.Status != "completed" {
+		t.Fatalf("unexpected log detail: %+v %v", detail, err)
+	}
+	data, _ := json.Marshal(detail)
+	for _, secret := range []string{"private.video-1", "sunset", "signed", "a.png"} {
+		if bytes.Contains(data, []byte(secret)) {
+			t.Fatalf("log contains private field %q", secret)
+		}
+	}
+}
+
+func TestVideoLogSeparatesOwnersAndStopsOnFailureOrDelete(t *testing.T) {
+	f := setupVideos(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case "POST":
+			io.WriteString(w, `{"id":"shared","status":"queued"}`)
+		case "GET":
+			io.WriteString(w, `{"id":"shared","status":"failed","error":{"message":"private prompt"}}`)
+		case "DELETE":
+			w.WriteHeader(204)
+		}
+	}, outbound.OutboundTypeOpenAIResponse)
+	events := op.RelayLogSubscribe()
+	defer op.RelayLogUnsubscribe(events)
+	for _, caller := range []model.APIKey{f.owner, f.other} {
+		f.request(t, caller, "POST", "/v1/videos", videoBody, nil, 200)
+	}
+	videoLogEvent(t, events)
+	first := videoLogEvent(t, events)
+	videoLogEvent(t, events)
+	second := videoLogEvent(t, events)
+	f.request(t, f.other, "GET", "/v1/videos/shared", "", nil, 200)
+	f.request(t, f.owner, "DELETE", "/v1/videos/shared", "", nil, 204)
+	failed, deleted := videoLogEvent(t, events), videoLogEvent(t, events)
+	if first.ID == second.ID || second.ID != failed.ID || first.ID != deleted.ID || failed.Video.Status != "failed" || deleted.Video.Status != "deleted" {
+		t.Fatalf("wrong video binding: %+v %+v", failed, deleted)
+	}
+	for _, entry := range []model.RelayLog{failed, deleted} {
+		if entry.Processing || entry.Success || entry.Error == "" || strings.Contains(entry.Error+entry.ResponseContent, "private prompt") {
+			t.Fatalf("invalid failed log: %+v", entry)
+		}
+	}
+}
+
 func TestVideoLifecycle(t *testing.T) {
 	const path = "/v1/videos/video_123"
 	const content = path + "/content"

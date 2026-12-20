@@ -30,6 +30,12 @@ export function formatDurationCompact(ms: number): string {
     return `${Math.round(seconds)}s`;
 }
 
+export function videoDurationText(ms: number, minutesText: (minutes: number, seconds: number) => string): string {
+    if (ms < 60_000) return formatDurationCompact(ms);
+    const seconds = Math.floor(ms / 1000);
+    return minutesText(Math.floor(seconds / 60), seconds % 60);
+}
+
 export function formatDurationPair(firstTokenMs: number | null, useTimeMs: number | null): string {
     const firstToken = firstTokenMs != null ? formatDurationCompact(firstTokenMs) : '--';
     const total = useTimeMs != null ? formatDurationCompact(useTimeMs) : '--';

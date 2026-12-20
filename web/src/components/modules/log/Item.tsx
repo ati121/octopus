@@ -4,7 +4,7 @@ import { memo, useCallback, useEffect, useMemo, useState, type ComponentType } f
 import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
-import { durationPairText, formatOutputSpeed, liveLogElapsedMs } from '@/lib/log-duration';
+import { durationPairText, formatDurationCompact, formatOutputSpeed, liveLogElapsedMs, videoDurationText } from '@/lib/log-duration';
 import { LogContent } from './LogContent';
 import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
@@ -74,6 +74,43 @@ function useLiveProcessingMs(log: RelayLog): number | null {
         };
     }, [processing]);
     return liveLogElapsedMs(log, now);
+}
+
+function ProcessingBadge({ log }: { log: RelayLog }) {
+    const t = useTranslations('log.card');
+    const video = log.video;
+    return (
+        <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300">
+            <Loader2 className="size-3 animate-spin" />
+            {video ? t(`video.${video.status}`) : t('processing')}
+            {video?.progress ? <span className="tabular-nums">{video.progress}%</span> : null}
+        </Badge>
+    );
+}
+
+function VideoTiming({ log, liveMs }: { log: RelayLog; liveMs: number | null }) {
+    const t = useTranslations('log.card.video');
+    const video = log.video;
+    if (!video) return null;
+    const completed = video.status === 'completed';
+    const duration = videoDurationText(liveMs ?? log.use_time, (minutes, seconds) => t('minutes', { minutes, seconds }));
+    return (
+        <div className="col-span-full lg:col-span-4 flex flex-wrap items-center gap-x-4 gap-y-1 tabular-nums">
+            {!log.processing && (
+                <Badge variant="secondary" className={cn('px-1.5 py-0 text-xs', completed
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                    : 'bg-destructive/10 text-destructive')}>
+                    {t(video.status)}
+                </Badge>
+            )}
+            <span className="inline-flex items-center gap-1.5 whitespace-nowrap">
+                <Zap className={cn('size-3.5 text-amber-500', log.processing && 'animate-pulse')} />
+                {completed ? t('duration') : t('elapsed')}
+                <span className="font-medium text-card-foreground">{video.estimated ? '≈' : ''}{duration}</span>
+            </span>
+            <span className="whitespace-nowrap">{t('submission')} {formatDurationCompact(video.submission_ms)}</span>
+        </div>
+    );
 }
 
 function sanitizeErrorMessage(raw: string | undefined | null): string {
@@ -726,10 +763,7 @@ function LogDetailDialog({
                     <span className="font-semibold text-card-foreground truncate">{log.request_model_name}</span>
                     <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
                     {log.processing ? (
-                        <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                            <Loader2 className="size-3 animate-spin" />
-                            {t('processing')}
-                        </Badge>
+                        <ProcessingBadge log={log} />
                     ) : hasMultipleAttempts ? (
                         <RetryBadgeWithTooltip
                             channelName={formatLogChannelLabel(log.channel_name, log.protocol)}
@@ -1014,12 +1048,14 @@ function LogDetailDialog({
                     <span className="tabular-nums">{formatTime(log.time)}</span>
                 </div>
                 <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={displayLog.request_client_icon} />
-                <div className="flex items-center gap-1.5">
-                    <Zap className={cn('size-3.5 text-amber-500', displayLog.processing && 'animate-pulse')} />
-                    <span>
-                        {t('duration')}: {durationPairText(displayLog.ftut, liveElapsedMs, displayLog.use_time)}
-                    </span>
-                </div>
+                {displayLog.video ? <VideoTiming log={displayLog} liveMs={liveElapsedMs} /> : (
+                    <div className="flex items-center gap-1.5">
+                        <Zap className={cn('size-3.5 text-amber-500', displayLog.processing && 'animate-pulse')} />
+                        <span>
+                            {t('duration')}: {durationPairText(displayLog.ftut, liveElapsedMs, displayLog.use_time)}
+                        </span>
+                    </div>
+                )}
             </div>
         </MorphingDialogContent>
     );
@@ -1135,10 +1171,7 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                     </span>
                                     <ArrowRight className="size-3.5 shrink-0 text-muted-foreground/50" />
                                     {log.processing ? (
-                                        <Badge variant="secondary" className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                            <Loader2 className="size-3 animate-spin" />
-                                            {t('processing')}
-                                        </Badge>
+                                        <ProcessingBadge log={log} />
                                     ) : hasMultipleAttempts ? (
                                         <RetryBadgeWithTooltip
                                             channelName={formatLogChannelLabel(log.channel_name, log.protocol)}
@@ -1172,52 +1205,56 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                     <span>{formatTime(log.time)}</span>
                                 </div>
                                 <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
-                                <div className="flex items-center gap-1.5">
-                                    <Zap className={cn('size-3.5 shrink-0 text-amber-500', log.processing && 'animate-pulse')} />
-                                    <span
-                                        className="whitespace-nowrap"
-                                        title={`${t('duration')}: ${t('firstToken')} / ${t('totalTime')}`}
-                                    >
-                                        {durationPairText(log.ftut, liveElapsedMs, log.use_time)}
-                                    </span>
-                                </div>
-                                <div className="flex min-w-0 items-center gap-1.5">
-                                    <ArrowDownToLine className={cn('size-3.5 shrink-0', hasCacheTokens(log) ? 'text-sky-500' : 'text-green-500')} />
-                                    <span className="flex min-w-0 items-center gap-1 whitespace-nowrap">
-                                        {t('input')}
-                                        <span className="tabular-nums">{formatCompactTokenCount(getHeadlineInputTokens(log))}</span>
-                                        {hasCacheTokens(log) && log.cache_read_tokens != null && log.cache_read_tokens > 0 ? (
-                                            <>
-                                                <Badge
-                                                    variant="secondary"
-                                                    className="shrink-0 px-1.5 py-0 text-[11px] bg-sky-500/15 text-sky-600 dark:text-sky-400"
-                                                    title={t('cacheRead')}
-                                                >
-                                                    {formatCompactTokenCount(log.cache_read_tokens)}
-                                                </Badge>
-                                                <Tooltip>
-                                                    <TooltipTrigger asChild>
+                                {log.video ? <VideoTiming log={log} liveMs={liveElapsedMs} /> : (
+                                    <>
+                                        <div className="flex items-center gap-1.5">
+                                            <Zap className={cn('size-3.5 shrink-0 text-amber-500', log.processing && 'animate-pulse')} />
+                                            <span
+                                                className="whitespace-nowrap"
+                                                title={`${t('duration')}: ${t('firstToken')} / ${t('totalTime')}`}
+                                            >
+                                                {durationPairText(log.ftut, liveElapsedMs, log.use_time)}
+                                            </span>
+                                        </div>
+                                        <div className="flex min-w-0 items-center gap-1.5">
+                                            <ArrowDownToLine className={cn('size-3.5 shrink-0', hasCacheTokens(log) ? 'text-sky-500' : 'text-green-500')} />
+                                            <span className="flex min-w-0 items-center gap-1 whitespace-nowrap">
+                                                {t('input')}
+                                                <span className="tabular-nums">{formatCompactTokenCount(getHeadlineInputTokens(log))}</span>
+                                                {hasCacheTokens(log) && log.cache_read_tokens != null && log.cache_read_tokens > 0 ? (
+                                                    <>
                                                         <Badge
                                                             variant="secondary"
-                                                            className="shrink-0 cursor-help px-1.5 py-0 text-[11px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-                                                            aria-label={`${t('cacheHitRate')} ${cacheHitRate.toFixed(1)}%`}
+                                                            className="shrink-0 px-1.5 py-0 text-[11px] bg-sky-500/15 text-sky-600 dark:text-sky-400"
+                                                            title={t('cacheRead')}
                                                         >
-                                                            {cacheHitRate.toFixed(1)}%
+                                                            {formatCompactTokenCount(log.cache_read_tokens)}
                                                         </Badge>
-                                                    </TooltipTrigger>
-                                                    <TooltipContent>{t('cacheHitRate')}</TooltipContent>
-                                                </Tooltip>
-                                            </>
-                                        ) : null}
-                                    </span>
-                                </div>
-                                <div className="flex items-center gap-1.5">
-                                    <ArrowUpFromLine className="size-3.5 shrink-0 text-purple-500" />
-                                    <span className="flex min-w-0 items-center whitespace-nowrap">
-                                        {t('output')} {formatCompactTokenCount(log.output_tokens)}
-                                        <OutputSpeedBadge speed={outputSpeed} />
-                                    </span>
-                                </div>
+                                                        <Tooltip>
+                                                            <TooltipTrigger asChild>
+                                                                <Badge
+                                                                    variant="secondary"
+                                                                    className="shrink-0 cursor-help px-1.5 py-0 text-[11px] bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                                                                    aria-label={`${t('cacheHitRate')} ${cacheHitRate.toFixed(1)}%`}
+                                                                >
+                                                                    {cacheHitRate.toFixed(1)}%
+                                                                </Badge>
+                                                            </TooltipTrigger>
+                                                            <TooltipContent>{t('cacheHitRate')}</TooltipContent>
+                                                        </Tooltip>
+                                                    </>
+                                                ) : null}
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-1.5">
+                                            <ArrowUpFromLine className="size-3.5 shrink-0 text-purple-500" />
+                                            <span className="flex min-w-0 items-center whitespace-nowrap">
+                                                {t('output')} {formatCompactTokenCount(log.output_tokens)}
+                                                <OutputSpeedBadge speed={outputSpeed} />
+                                            </span>
+                                        </div>
+                                    </>
+                                )}
                             </div>
                             {isClientCanceled ? (
                                 <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
