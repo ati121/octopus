@@ -1,5 +1,11 @@
 # 更新日志
 
+## v2.0.43 - 2026-12-20
+
+- 新增 OpenAI Videos 接口。通过 `/v1/videos` 创建视频任务，支持 JSON、表单上传和多张参考图，可查询进度、下载成片及删除任务。沿用 OpenAI Chat 或 Responses 渠道与模型分组，Octopus 只提交一次创建请求，后续操作绑定原调用方、渠道和账号。升级时自动创建 `video_tasks` 表。
+- 通过 Magpie 接入自定义供应商时，需确认模型已标记为视频，并在 Octopus 中配置对应分组。以 Magpie v0.1.6925 和模拟供应商联调，创建、查询及完整下载通过；该版本的自定义供应商转发不支持删除、分段下载和缩略图选择。多张参考图请使用 `reference_images`。
+- 新增请求隐私脱敏，默认关闭。普通渠道和站点渠道均可独立开启、跳过或继承 API Key 与全局设置。支持自定义词、正则、白名单、规则预览，以及遮盖、提醒和拦截。普通响应、流式响应与 WebSocket 可还原本次请求的占位符，日志独立遮盖敏感内容。图片仅处理文字提示，不识别图片内的文字。
+
 ## v2.0.42 - 2026-12-20
 
 - 修复 `/v1/responses` 同协议转发时丢弃或剥离第三方非 `gAAA*` 密文推理项（如 `opencode-go/muse-ember-1.1` 的 base64url `encrypted_content`）的问题。同协议下原样保留非 OpenAI、非 Anthropic/Gemini 且非空白的 `encrypted_content` 及原推理项字段，避免下游因历史缺失触发整包重发；继续拦截 Anthropic、Gemini 跨厂商签名与空白签名，OpenAI `gAAA*` 仍交由 AxonHub 结构化处理。
