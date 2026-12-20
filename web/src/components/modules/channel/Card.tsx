@@ -59,11 +59,22 @@ export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; st
                                 </TooltipTrigger>
                                 <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                             </Tooltip>
-                            {channel.managed ? (
-                                <div className="mt-1">
-                                    <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
-                                        站点投影
-                                    </span>
+                            {channel.managed || channel.redact_mode === 'on' || channel.redact_mode === 'off' ? (
+                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    {channel.managed ? (
+                                        <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
+                                            站点投影
+                                        </span>
+                                    ) : null}
+                                    {channel.redact_mode === 'on' ? (
+                                        <span className="inline-flex rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-medium text-emerald-700 dark:text-emerald-300">
+                                            {t('redactOn')}
+                                        </span>
+                                    ) : channel.redact_mode === 'off' ? (
+                                        <span className="inline-flex rounded-full border border-muted-foreground/30 bg-muted/40 px-2 py-0.5 text-[10px] font-medium text-muted-foreground">
+                                            {t('redactOff')}
+                                        </span>
+                                    ) : null}
                                 </div>
                             ) : null}
                         </div>

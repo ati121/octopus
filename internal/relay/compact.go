@@ -10,6 +10,7 @@ import (
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/outlierwindow"
+	"github.com/bestruirui/octopus/internal/redact"
 	"github.com/bestruirui/octopus/internal/relay/balancer"
 	"github.com/bestruirui/octopus/internal/server/resp"
 	"github.com/bestruirui/octopus/internal/transformer/axon"
@@ -47,6 +48,7 @@ func HandleResponsesCompact(c *gin.Context) {
 
 	requestModel := compactReq.Model
 	apiKeyID := c.GetInt("api_key_id")
+	apiKeyRedactMode := c.GetString("redact_mode")
 
 	group, err := op.GroupGetEnabledMap(requestModel, c.Request.Context())
 	if err != nil {
@@ -62,6 +64,7 @@ func HandleResponsesCompact(c *gin.Context) {
 
 	metricsReq := &transformerModel.InternalLLMRequest{Request: *compactReq, RawBody: body}
 	metrics := NewRelayMetrics(apiKeyID, requestModel, body, metricsReq, c.Request.UserAgent())
+	metrics.protectLog(group, apiKeyRedactMode)
 
 	var lastErr error
 	var lastStatusCode int
@@ -139,9 +142,18 @@ func HandleResponsesCompact(c *gin.Context) {
 				}
 			}
 
-			statusCode, retryAfter, attemptErr = forwardResponsesCompact(c, metrics, iter, channel, usedKey, &transformerModel.InternalLLMRequest{Request: *compactReq})
+			statusCode, retryAfter, attemptErr = forwardResponsesCompact(c, metrics, iter, channel, usedKey, &transformerModel.InternalLLMRequest{Request: *compactReq}, apiKeyRedactMode)
 			if attemptErr != nil && isClientCancellation(c.Request.Context(), attemptErr) {
 				metrics.SaveWithChannelStats(c.Request.Context(), false, attemptErr, iter.Attempts(), false)
+				return
+			}
+			if redact.IsFailClosed(attemptErr) {
+				status := redactionHTTPStatus(attemptErr)
+				if status == 0 {
+					status = http.StatusServiceUnavailable
+				}
+				metrics.SaveWithChannelStats(c.Request.Context(), false, attemptErr, iter.Attempts(), false)
+				resp.Error(c, status, attemptErr.Error())
 				return
 			}
 			if attemptErr == nil {
@@ -203,11 +215,11 @@ func supportsResponsesCompact(channelType outbound.OutboundType) bool {
 	}
 }
 
-func forwardResponsesCompact(c *gin.Context, metrics *RelayMetrics, iter *balancer.Iterator, channel *dbmodel.Channel, usedKey dbmodel.ChannelKey, request *transformerModel.InternalLLMRequest) (int, time.Duration, error) {
+func forwardResponsesCompact(c *gin.Context, metrics *RelayMetrics, iter *balancer.Iterator, channel *dbmodel.Channel, usedKey dbmodel.ChannelKey, request *transformerModel.InternalLLMRequest, apiKeyRedactMode string) (int, time.Duration, error) {
 	span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 	view := *request
 	view.Model = iter.Item().ModelName
-	attempt := &relayAttempt{relayRequest: &relayRequest{c: c, inAdapter: &axon.Inbound{Transformer: axonResponses.NewCompactInboundTransformer()}, internalRequest: &view, metrics: metrics}, channel: channel, usedKey: usedKey, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
+	attempt := &relayAttempt{relayRequest: &relayRequest{c: c, inAdapter: &axon.Inbound{Transformer: axonResponses.NewCompactInboundTransformer()}, internalRequest: &view, metrics: metrics, apiKeyRedactMode: apiKeyRedactMode}, channel: channel, usedKey: usedKey, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
 	status, err := attempt.pipelineHTTP(c.Request.Context())
 	if err != nil && isClientCancellation(c.Request.Context(), err) {
 		span.End(dbmodel.AttemptCanceled, statusClientClosedRequest, clientCanceledMessage)

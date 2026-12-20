@@ -670,6 +670,11 @@ func relayLogLightCopy(entry model.RelayLog) model.RelayLog {
 	entry.RequestPreview = ""
 	entry.RequestPreviewGap = 0
 	entry.ResponseContent = ""
+	if entry.Redaction != nil {
+		summary := *entry.Redaction
+		summary.Hits = nil
+		entry.Redaction = &summary
+	}
 	return entry
 }
 

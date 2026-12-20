@@ -49,6 +49,8 @@ export enum AutoGroupType {
 
 export type ChannelWSMode = 'inherit' | 'off' | 'passthrough' | 'transform';
 
+export type ChannelRedactMode = 'inherit' | 'on' | 'off';
+
 /**
  * 模型级渠道类型：模型名 -> 渠道类型，优先于渠道本身的 type；未设置的模型沿用渠道类型
  */
@@ -102,6 +104,7 @@ export type Channel = {
     auto_group: AutoGroupType;
     custom_header: CustomHeader[];
     ws_mode: ChannelWSMode;
+    redact_mode: ChannelRedactMode;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -140,6 +143,7 @@ export type CreateChannelRequest = {
     auto_group?: AutoGroupType;
     custom_header?: CustomHeader[];
     ws_mode?: ChannelWSMode;
+    redact_mode?: ChannelRedactMode;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -168,6 +172,7 @@ export type UpdateChannelRequest = {
     auto_group?: AutoGroupType;
     custom_header?: CustomHeader[];
     ws_mode?: ChannelWSMode;
+    redact_mode?: ChannelRedactMode;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -216,6 +221,7 @@ export function useChannelList() {
                 base_urls: item.base_urls ?? [],
                 custom_header: item.custom_header ?? [],
                 ws_mode: item.ws_mode ?? 'inherit',
+                redact_mode: item.redact_mode ?? 'inherit',
                 model_list_path: item.model_list_path ?? '',
                 keys: item.keys ?? [],
                 model_types: item.model_types ?? {},

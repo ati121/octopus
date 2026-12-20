@@ -21,6 +21,9 @@ var removedSettingKeys = []model.SettingKey{
 func SettingList(ctx context.Context) ([]model.Setting, error) {
 	settings := make([]model.Setting, 0, settingCache.Len())
 	for key, value := range settingCache.GetAll() {
+		if key == model.SettingKeyRedactHMACKey {
+			continue
+		}
 		settings = append(settings, model.Setting{
 			Key:   key,
 			Value: value,
@@ -38,6 +41,9 @@ func SettingGetString(key model.SettingKey) (string, error) {
 }
 
 func SettingSetString(key model.SettingKey, value string) error {
+	if isRedactSettingKey(key) {
+		return SaveRedactSettings(context.Background(), []model.Setting{{Key: key, Value: value}})
+	}
 	valueCache, ok := settingCache.Get(key)
 	if !ok {
 		return fmt.Errorf("setting not found")
@@ -107,6 +113,8 @@ func SettingSetInt(key model.SettingKey, value int) error {
 }
 
 func settingRefreshCache(ctx context.Context) error {
+	redactConfigMu.Lock()
+	defer redactConfigMu.Unlock()
 	db := db.GetDB().WithContext(ctx)
 
 	// 升级与重新加载时清理废弃模块设置，包括不再使用的 WebDAV 凭据。
@@ -144,5 +152,6 @@ func settingRefreshCache(ctx context.Context) error {
 		settingCache.Set(setting.Key, setting.Value)
 	}
 	syncCircuitBreakerSetting()
+	loadRedactSettingsLocked()
 	return nil
 }

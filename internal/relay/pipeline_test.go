@@ -81,7 +81,7 @@ func (*nilEventStream) Close() error { return nil }
 
 func TestPipelineWriterSkipsNilEvent(t *testing.T) {
 	ra, recorder := newEmptyStreamTestAttempt(t, inbound.InboundTypeOpenAIChat, llm.APIFormatOpenAIChatCompletion, outbound.OutboundTypeOpenAIChat)
-	if err := ra.writePipelineStream(context.Background(), &nilEventStream{}); err != nil {
+	if err := ra.writePipelineStream(context.Background(), &nilEventStream{}, nil); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(recorder.Body.String(), `{"hello":true}`) {
@@ -92,7 +92,7 @@ func TestPipelineWriterSkipsNilEvent(t *testing.T) {
 func TestPipelineWriterPropagatesReadError(t *testing.T) {
 	ra, _ := newEmptyStreamTestAttempt(t, inbound.InboundTypeOpenAIChat, llm.APIFormatOpenAIChatCompletion, outbound.OutboundTypeOpenAIChat)
 	source := streams.MapErr(streams.SliceStream([]int{1}), func(int) (*httpclient.StreamEvent, error) { return nil, io.ErrUnexpectedEOF })
-	if err := ra.writePipelineStream(t.Context(), source); !errors.Is(err, io.ErrUnexpectedEOF) {
+	if err := ra.writePipelineStream(t.Context(), source, nil); !errors.Is(err, io.ErrUnexpectedEOF) {
 		t.Fatalf("read error lost: %v", err)
 	}
 }

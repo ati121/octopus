@@ -88,7 +88,7 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if err := conn.Find(&d.APIKeys).Error; err != nil {
 		return nil, fmt.Errorf("export api_keys: %w", err)
 	}
-	if err := conn.Find(&d.Settings).Error; err != nil {
+	if err := exportableSettings(conn).Find(&d.Settings).Error; err != nil {
 		return nil, fmt.Errorf("export settings: %w", err)
 	}
 
@@ -772,10 +772,22 @@ func createUpsertAll[T any](tx *gorm.DB, rows []T, columns []clause.Column) (int
 	return result.RowsAffected, result.Error
 }
 
+func exportableSettings(conn *gorm.DB) *gorm.DB {
+	return conn.Where(clause.Neq{Column: "key", Value: model.SettingKeyRedactHMACKey})
+}
+
 func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 	// 旧备份不能重新引入已移除的模块设置，且不能原地修改调用方的备份。
 	activeRows := make([]model.Setting, 0, len(rows))
 	for _, row := range rows {
+		if row.Key == model.SettingKeyRedactHMACKey {
+			continue
+		}
+		if isRedactSettingKey(row.Key) {
+			if err := row.Validate(); err != nil {
+				return 0, err
+			}
+		}
 		if !slices.Contains(removedSettingKeys, row.Key) {
 			activeRows = append(activeRows, row)
 		}
@@ -854,7 +866,7 @@ func DBExportZip(ctx context.Context, w io.Writer, includeLogs, includeStats boo
 	if err := writeZipTable(ctx, zw, conn, "api_keys.json", &[]model.APIKey{}); err != nil {
 		return err
 	}
-	if err := writeZipTable(ctx, zw, conn, "settings.json", &[]model.Setting{}); err != nil {
+	if err := writeZipTable(ctx, zw, exportableSettings(conn), "settings.json", &[]model.Setting{}); err != nil {
 		return err
 	}
 

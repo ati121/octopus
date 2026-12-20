@@ -242,6 +242,7 @@ func buildSiteChannelGroups(ctx context.Context, site model.Site, account model.
 			AutoGroup:      channel.AutoGroup,
 			EffectiveGroup: EffectiveProjectedChannelAutoGroup(*channel),
 			ParamOverride:  paramOverride,
+			RedactMode:     channel.RedactMode.Normalize(),
 			GlobalOverride: globalAutoGroup,
 		})
 		for _, key := range channel.Keys {
@@ -415,6 +416,9 @@ func UpdateSiteProjectedChannelSettings(siteID int, accountID int, req []model.S
 		if !isValidAutoGroupType(item.AutoGroup) {
 			return fmt.Errorf("invalid auto group type")
 		}
+		if item.RedactMode != nil && !item.RedactMode.Valid() {
+			return fmt.Errorf("invalid redact_mode")
+		}
 		if err := ValidateJSONOverrideObject(item.ParamOverride); err != nil {
 			return err
 		}
@@ -442,6 +446,9 @@ func UpdateSiteProjectedChannelSettings(siteID int, accountID int, req []model.S
 		paramOverride := strings.TrimSpace(item.ParamOverride)
 		updates := map[string]any{
 			"auto_group": item.AutoGroup,
+		}
+		if item.RedactMode != nil {
+			updates["redact_mode"] = item.RedactMode.Normalize()
 		}
 		if paramOverride == "" {
 			updates["param_override"] = nil

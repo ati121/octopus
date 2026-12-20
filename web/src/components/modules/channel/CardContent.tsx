@@ -42,6 +42,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         base_urls: channel.base_urls?.length ? channel.base_urls : [{ url: '', delay: 0 }],
         custom_header: channel.custom_header ?? [],
         ws_mode: channel.ws_mode ?? 'inherit',
+        redact_mode: channel.redact_mode ?? 'inherit',
         proxy_mode: channel.proxy_mode ?? 'direct',
         proxy_config_id: channel.proxy_config_id ?? null,
         proxy_url: channel.proxy_url ?? '',
@@ -119,6 +120,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if (formData.skip_health_probe !== channel.skip_health_probe) req.skip_health_probe = formData.skip_health_probe;
         if (formData.auto_group !== channel.auto_group) req.auto_group = formData.auto_group;
         if ((formData.ws_mode ?? 'inherit') !== (channel.ws_mode ?? 'inherit')) req.ws_mode = formData.ws_mode;
+        if ((formData.redact_mode ?? 'inherit') !== (channel.redact_mode ?? 'inherit')) req.redact_mode = formData.redact_mode;
         if ((formData.round_robin ?? false) !== (channel.round_robin ?? false)) req.round_robin = formData.round_robin;
 
         if (!headersEqual(formData.custom_header, channel.custom_header)) {

@@ -46,7 +46,66 @@ export const SettingKey = {
     UpstreamModelHeaderRules: 'upstream_model_header_rules',
     UpstreamGlobalParamOverride: 'upstream_global_param_override',
     UpstreamModelParamRules: 'upstream_model_param_rules',
+    RedactEnabled: 'redact_enabled',
+    RedactSecrets: 'redact_secrets',
+    RedactPersonal: 'redact_personal',
+    RedactKinds: 'redact_kinds',
+    RedactWords: 'redact_words',
+    RedactWordsAnyCase: 'redact_words_any_case',
+    RedactWordsWhole: 'redact_words_whole',
+    RedactRules: 'redact_rules',
+    RedactAllow: 'redact_allow',
+    RedactActions: 'redact_actions',
+    RedactPlaceholderNote: 'redact_placeholder_note',
 } as const;
+
+export interface RedactCustomRule {
+    kind: string;
+    pattern: string;
+}
+
+export interface RedactHit {
+    kind: string;
+    action: string;
+    len: number;
+    count: number;
+}
+
+export interface RedactPreviewRequest {
+    text: string;
+    secrets?: boolean;
+    personal?: boolean;
+    kinds?: Record<string, boolean>;
+    words?: string[];
+    words_any_case?: boolean;
+    words_whole?: boolean;
+    rules?: RedactCustomRule[];
+    allow?: string[];
+    actions?: Record<string, string>;
+}
+
+export interface RedactPreviewResponse {
+    masked: string;
+    hits: RedactHit[];
+    blocked: boolean;
+    global_enabled: boolean;
+}
+
+export function useRedactPreview() {
+    return useMutation({
+        mutationFn: async (data: RedactPreviewRequest) => {
+            return apiClient.post<RedactPreviewResponse>('/api/v1/setting/redact-preview', data);
+        },
+    });
+}
+
+export function useSaveRedactSettings() {
+    const queryClient = useQueryClient();
+    return useMutation({
+        mutationFn: (settings: Setting[]) => apiClient.post<boolean>('/api/v1/setting/redact-settings', settings),
+        onSuccess: () => queryClient.invalidateQueries({ queryKey: ['settings', 'list'] }),
+    });
+}
 
 /**
  * 上游请求头规则：models 为逗号分隔的通配符模式，按解析后的上游模型名匹配

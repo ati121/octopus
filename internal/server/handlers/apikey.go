@@ -58,6 +58,12 @@ func createAPIKey(c *gin.Context) {
 		resp.ErrorWithAppError(c, http.StatusBadRequest, apperror.New(apperror.CodeCommonInvalidParam, "max_rpm must be non-negative").WithStatus(http.StatusBadRequest))
 		return
 	}
+	if normalized, ok := model.NormalizeAPIKeyRedactMode(req.RedactMode); !ok {
+		resp.ErrorWithAppError(c, http.StatusBadRequest, apperror.New(apperror.CodeCommonInvalidParam, "invalid redact_mode").WithStatus(http.StatusBadRequest))
+		return
+	} else {
+		req.RedactMode = normalized
+	}
 	req.APIKey = auth.GenerateAPIKey()
 	if err := op.APIKeyCreate(&req, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())
@@ -76,14 +82,32 @@ func listAPIKey(c *gin.Context) {
 }
 
 func updateAPIKey(c *gin.Context) {
-	var req model.APIKey
-	if err := c.ShouldBindJSON(&req); err != nil {
+	// 旧客户端省略此字段时保留原设置；显式空串表示改回继承。
+	var input struct {
+		model.APIKey
+		RedactMode *string `json:"redact_mode"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
 		resp.InvalidJSON(c)
 		return
 	}
+	req := input.APIKey
 	if req.MaxRPM < 0 {
 		resp.ErrorWithAppError(c, http.StatusBadRequest, apperror.New(apperror.CodeCommonInvalidParam, "max_rpm must be non-negative").WithStatus(http.StatusBadRequest))
 		return
+	}
+	if input.RedactMode == nil {
+		existing, err := op.APIKeyGet(req.ID, c.Request.Context())
+		if err != nil {
+			resp.Error(c, http.StatusInternalServerError, err.Error())
+			return
+		}
+		req.RedactMode = existing.RedactMode
+	} else if normalized, ok := model.NormalizeAPIKeyRedactMode(*input.RedactMode); !ok {
+		resp.ErrorWithAppError(c, http.StatusBadRequest, apperror.New(apperror.CodeCommonInvalidParam, "invalid redact_mode").WithStatus(http.StatusBadRequest))
+		return
+	} else {
+		req.RedactMode = normalized
 	}
 	if err := op.APIKeyUpdate(&req, c.Request.Context()); err != nil {
 		resp.Error(c, http.StatusInternalServerError, err.Error())

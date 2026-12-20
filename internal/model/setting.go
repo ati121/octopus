@@ -47,6 +47,18 @@ const (
 	SettingKeyUpstreamModelHeaderRules         SettingKey = "upstream_model_header_rules"          // 按模型匹配的上游请求头规则（UpstreamHeaderRule JSON 数组）
 	SettingKeyUpstreamGlobalParamOverride      SettingKey = "upstream_global_param_override"       // 全局上游请求体参数覆盖（JSON 对象，不可含 model）
 	SettingKeyUpstreamModelParamRules          SettingKey = "upstream_model_param_rules"           // 按模型匹配的上游参数覆盖规则（UpstreamParamRule JSON 数组）
+	SettingKeyRedactEnabled                    SettingKey = "redact_enabled"                       // 是否启用全局出站脱敏总开关，默认关闭
+	SettingKeyRedactSecrets                    SettingKey = "redact_secrets"                       // 是否脱敏密钥与凭据（API Key、私钥、Token、密码）
+	SettingKeyRedactPersonal                   SettingKey = "redact_personal"                      // 是否脱敏个人敏感数据（邮箱、手机号、身份证、银行卡等）
+	SettingKeyRedactKinds                      SettingKey = "redact_kinds"                         // 个人数据细分类开关覆盖（JSON 对象）
+	SettingKeyRedactWords                      SettingKey = "redact_words"                         // 自定义脱敏词列表（JSON 字符串数组）
+	SettingKeyRedactWordsAnyCase               SettingKey = "redact_words_any_case"                // 自定义脱敏词是否忽略大小写
+	SettingKeyRedactWordsWhole                 SettingKey = "redact_words_whole"                   // 自定义脱敏词是否仅匹配整词
+	SettingKeyRedactRules                      SettingKey = "redact_rules"                         // 自定义正则脱敏规则（JSON 数组）
+	SettingKeyRedactAllow                      SettingKey = "redact_allow"                         // 永不脱敏白名单（JSON 字符串数组）
+	SettingKeyRedactActions                    SettingKey = "redact_actions"                       // 按类别覆盖动作：mask / warn / block（JSON 对象）
+	SettingKeyRedactPlaceholderNote            SettingKey = "redact_placeholder_note"              // 命中脱敏时是否注入占位符说明提示
+	SettingKeyRedactHMACKey                    SettingKey = "redact_hmac_key"                      // 内部自动生成的确定性占位符 HMAC 密钥
 )
 
 type Setting struct {
@@ -94,6 +106,18 @@ func DefaultSettings() []Setting {
 		{Key: SettingKeyUpstreamModelHeaderRules, Value: "[]"},    // 默认无模型请求头规则
 		{Key: SettingKeyUpstreamGlobalParamOverride, Value: "{}"}, // 默认无全局参数覆盖
 		{Key: SettingKeyUpstreamModelParamRules, Value: "[]"},     // 默认无模型参数覆盖规则
+		{Key: SettingKeyRedactEnabled, Value: "false"},            // 默认关闭全局隐私脱敏
+		{Key: SettingKeyRedactSecrets, Value: "true"},             // 开启脱敏时默认保护密钥与凭据
+		{Key: SettingKeyRedactPersonal, Value: "false"},           // 默认不脱敏个人数据，按需开启
+		{Key: SettingKeyRedactKinds, Value: "{}"},                 // 个人数据细分类沿用内置默认
+		{Key: SettingKeyRedactWords, Value: "[]"},                 // 默认无自定义脱敏词
+		{Key: SettingKeyRedactWordsAnyCase, Value: "false"},       // 自定义脱敏词默认区分大小写
+		{Key: SettingKeyRedactWordsWhole, Value: "false"},         // 自定义脱敏词默认不限整词边界
+		{Key: SettingKeyRedactRules, Value: "[]"},                 // 默认无自定义正则规则
+		{Key: SettingKeyRedactAllow, Value: "[]"},                 // 默认无白名单
+		{Key: SettingKeyRedactActions, Value: "{}"},               // 默认全部类别执行 mask
+		{Key: SettingKeyRedactPlaceholderNote, Value: "true"},     // 命中脱敏时默认注入占位符提示
+		{Key: SettingKeyRedactHMACKey, Value: ""},                 // 为空时自动生成，不对外暴露
 	}
 }
 
@@ -127,7 +151,8 @@ func (s *Setting) Validate() error {
 			return fmt.Errorf("setting value must be non-negative")
 		}
 		return nil
-	case SettingKeyRelayLogKeepEnabled, SettingKeyCircuitBreakerEnabled, SettingKeyResponsesWSEnabled, SettingKeyGroupHealthEnabled, SettingKeyStatsSiteModelBackfilled, SettingKeyOutlierRetireEnabled, SettingKeyAutoGroupCreateMissingEnabled, SettingKeyAutoGroupNormalizeEnabled:
+	case SettingKeyRelayLogKeepEnabled, SettingKeyCircuitBreakerEnabled, SettingKeyResponsesWSEnabled, SettingKeyGroupHealthEnabled, SettingKeyStatsSiteModelBackfilled, SettingKeyOutlierRetireEnabled, SettingKeyAutoGroupCreateMissingEnabled, SettingKeyAutoGroupNormalizeEnabled,
+		SettingKeyRedactEnabled, SettingKeyRedactSecrets, SettingKeyRedactPersonal, SettingKeyRedactWordsAnyCase, SettingKeyRedactWordsWhole, SettingKeyRedactPlaceholderNote:
 		if s.Value != "true" && s.Value != "false" {
 			return fmt.Errorf("setting value must be true or false")
 		}
@@ -187,6 +212,16 @@ func (s *Setting) Validate() error {
 		return validateUpstreamParamOverride(s.Value)
 	case SettingKeyUpstreamModelParamRules:
 		return validateUpstreamParamRules(s.Value)
+	case SettingKeyRedactKinds:
+		return validateRedactKinds(s.Value)
+	case SettingKeyRedactWords:
+		return validateRedactStringList(s.Value, "redact_words", maxRedactWords, maxRedactWordLen)
+	case SettingKeyRedactAllow:
+		return validateRedactStringList(s.Value, "redact_allow", maxRedactAllow, maxRedactAllowLen)
+	case SettingKeyRedactRules:
+		return validateRedactRules(s.Value)
+	case SettingKeyRedactActions:
+		return validateRedactActions(s.Value)
 	}
 
 	return nil

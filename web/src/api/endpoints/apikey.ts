@@ -16,6 +16,7 @@ export interface APIKey {
     max_rpm?: number; // 不传表示无限制
     supported_models?: string; // 不传表示支持所有模型
     model_list_mode?: 'allow' | 'deny' | '';
+    redact_mode?: '' | 'on' | 'off';
 }
 
 /**

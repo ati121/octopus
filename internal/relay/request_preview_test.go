@@ -104,7 +104,7 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		if replay == nil {
 			t.Fatal("failed to build replay")
 		}
-		req, _, err := newWSRelayRequest(ctx, nil, adapter, 7, "preview", replay, original, nil, body, "codex_cli_rs/0.40.0")
+		req, _, err := newWSRelayRequest(ctx, nil, adapter, 7, "", "preview", replay, original, nil, body, "codex_cli_rs/0.40.0")
 		if err != nil {
 			t.Fatal(err)
 		}

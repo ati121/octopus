@@ -88,6 +88,23 @@ export interface RelayLog extends LogTiming {
     ws_mode?: RelayLogWSMode | null; // 上游 WebSocket 会话模式
     ws_exec_mode?: RelayLogWSExecMode | null; // 上游 WebSocket 事件处理方式
     ws_recovery?: RelayLogWSRecovery | null; // 本次请求触发的恢复动作
+    redaction?: RelayLogRedaction | null; // 本次请求隐私脱敏摘要
+}
+
+export interface RelayLogRedactionHit {
+    kind: string;
+    action: string;
+    len: number;
+    count: number;
+}
+
+export interface RelayLogRedaction {
+    masked_count?: number;
+    restored_count?: number;
+    unresolved_count?: number;
+    warned_count?: number;
+    blocked?: boolean;
+    hits?: RelayLogRedactionHit[];
 }
 
 export type LogStatusFilter = 'all' | 'success' | 'error';

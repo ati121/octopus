@@ -9,6 +9,7 @@ import (
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/redact"
 	transformerModel "github.com/bestruirui/octopus/internal/transformer/model"
 	"github.com/bestruirui/octopus/internal/utils/log"
 )
@@ -35,6 +36,10 @@ type RelayMetrics struct {
 	InternalResponse  *transformerModel.InternalLLMResponse
 	RequestPreview    string
 	RequestPreviewGap int
+
+	// 隐私脱敏日志覆盖（仅驻留内存，防止日志与导出泄露原文）
+	Redaction *model.RelayLogRedaction
+	logRedactor
 
 	// 统计指标
 	ActualModel string
@@ -162,6 +167,36 @@ func (m *RelayMetrics) ResetAttemptResponse() {
 	m.BillInputTokens = nil
 	m.CacheReadTokens = nil
 	m.CacheWriteTokens = nil
+	m.Redaction = nil
+}
+
+func (m *RelayMetrics) RecordRedactionRestore(restored, unresolved int) {
+	if m == nil || (restored == 0 && unresolved == 0) {
+		return
+	}
+	if m.Redaction == nil {
+		m.Redaction = &model.RelayLogRedaction{}
+	}
+	m.Redaction.RestoredCount += restored
+	m.Redaction.UnresolvedCount += unresolved
+}
+
+func (m *RelayMetrics) protectLog(group model.Group, apiKeyMode string) {
+	if opts, enabled := op.RedactLogOptions(group, apiKeyMode); enabled {
+		m.scrubLog(opts)
+	}
+}
+
+// These copies are used by start, progress, cancellation and final logs only.
+// An incomplete preview could contain part of a value that no longer matches.
+func (m *RelayMetrics) scrubLog(opts redact.Options) {
+	m.logVault, m.logOpts = op.NewRedactVault(), opts.ForLog()
+	m.RawRequest, _, _ = redact.MaskJSON(m.logVault, m.RawRequest, m.logOpts)
+	if m.RequestPreviewGap != 0 {
+		m.RequestPreview, m.RequestPreviewGap = "", 0
+	} else {
+		m.RequestPreview = m.maskLogText(m.RequestPreview)
+	}
 }
 
 func (m *RelayMetrics) SetWSMode(mode model.RelayLogWSMode) {
@@ -422,8 +457,9 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	relayLog.WSMode = m.WSMode
 	relayLog.WSExecMode = m.WSExecMode
 	relayLog.WSRecovery = m.WSRecovery
+	relayLog.Redaction = m.Redaction
 
-	// 请求日志保留有界的原始正文前缀，实际转发仍使用完整请求。
+	// 请求日志保留有界的原始正文前缀；命中脱敏时保存脱敏后的正文与预览，防止日志或导出泄露原文。
 	relayLog.RequestPreview = m.RequestPreview
 	relayLog.RequestPreviewGap = m.RequestPreviewGap
 	if len(m.RawRequest) > 0 {
@@ -447,6 +483,7 @@ func (m *RelayMetrics) saveLog(ctx context.Context, success bool, err error, dur
 	}
 
 	setRelayLogOutcome(ctx, &relayLog, success, err)
+	m.maskLogErrors(&relayLog)
 
 	var logErr error
 	if m.LogID != 0 {
@@ -569,8 +606,8 @@ func (m *RelayMetrics) responseContentForLog(resp *transformerModel.InternalLLMR
 		for i, choice := range choices {
 			logResponse.Choices[i] = relayResponseChoiceLog{
 				Index:        choice.Index,
-				Message:      responseMessageForLog(choice.Message, &truncated),
-				Delta:        responseMessageForLog(choice.Delta, &truncated),
+				Message:      m.responseMessageForLog(choice.Message, &truncated),
+				Delta:        m.responseMessageForLog(choice.Delta, &truncated),
 				FinishReason: truncateRelayLogStringPointer(choice.FinishReason, 128, &truncated),
 			}
 		}
@@ -586,26 +623,29 @@ func (m *RelayMetrics) responseContentForLog(resp *transformerModel.InternalLLMR
 	if err != nil {
 		return ""
 	}
+	if m.logVault != nil {
+		content, _, _ = redact.MaskJSON(m.logVault, content, m.logOpts)
+	}
 	return op.RelayLogContentBounded(string(content))
 }
 
-func responseMessageForLog(message *transformerModel.Message, truncated *bool) *relayResponseMessageLog {
+func (m *RelayMetrics) responseMessageForLog(message *transformerModel.Message, truncated *bool) *relayResponseMessageLog {
 	if message == nil {
 		return nil
 	}
 	return &relayResponseMessageLog{
 		Role:             truncateRelayLogText(message.Role, 128, truncated),
-		Content:          responseContentValueForLog(message.Content, truncated),
-		Refusal:          truncateRelayLogText(message.Refusal, 2048, truncated),
-		Reasoning:        truncateRelayLogStringPointerValue(message.Reasoning, 4096, truncated),
-		ReasoningContent: truncateRelayLogStringPointerValue(message.ReasoningContent, 4096, truncated),
-		ToolCalls:        responseToolCallsForLog(message.ToolCalls, truncated),
+		Content:          m.responseContentValueForLog(message.Content, truncated),
+		Refusal:          m.responseLogText(message.Refusal, 2048, truncated),
+		Reasoning:        m.responseLogStringPointerValue(message.Reasoning, 4096, truncated),
+		ReasoningContent: m.responseLogStringPointerValue(message.ReasoningContent, 4096, truncated),
+		ToolCalls:        m.responseToolCallsForLog(message.ToolCalls, truncated),
 	}
 }
 
-func responseContentValueForLog(content transformerModel.MessageContent, truncated *bool) any {
+func (m *RelayMetrics) responseContentValueForLog(content transformerModel.MessageContent, truncated *bool) any {
 	if content.Content != nil {
-		return truncateRelayLogText(*content.Content, 8192, truncated)
+		return m.responseLogText(*content.Content, 8192, truncated)
 	}
 	parts := content.MultipleContent
 	if len(parts) > 8 {
@@ -619,7 +659,7 @@ func responseContentValueForLog(content transformerModel.MessageContent, truncat
 	for i, part := range parts {
 		result[i].Type = truncateRelayLogText(part.Type, 64, truncated)
 		if part.Type == "text" || part.Type == "input_text" || part.Type == "output_text" {
-			result[i].Text = truncateRelayLogStringPointerValue(part.Text, 1024, truncated)
+			result[i].Text = m.responseLogStringPointerValue(part.Text, 1024, truncated)
 		} else {
 			*truncated = true
 		}
@@ -627,7 +667,7 @@ func responseContentValueForLog(content transformerModel.MessageContent, truncat
 	return result
 }
 
-func responseToolCallsForLog(calls []transformerModel.ToolCall, truncated *bool) []relayResponseToolCallLog {
+func (m *RelayMetrics) responseToolCallsForLog(calls []transformerModel.ToolCall, truncated *bool) []relayResponseToolCallLog {
 	if len(calls) > 4 {
 		calls = calls[:4]
 		*truncated = true
@@ -640,12 +680,17 @@ func responseToolCallsForLog(calls []transformerModel.ToolCall, truncated *bool)
 		result[i].ID = truncateRelayLogText(call.ID, 256, truncated)
 		result[i].Type = truncateRelayLogText(call.Type, 64, truncated)
 		result[i].Function.Name = truncateRelayLogText(call.Function.Name, 256, truncated)
-		result[i].Function.Arguments = truncateRelayLogText(call.Function.Arguments, 2048, truncated)
+		args := call.Function.Arguments
+		if m.logVault != nil && len(args) > 2048 && json.Valid([]byte(args)) {
+			masked, _, _ := redact.MaskJSON(m.logVault, []byte(args), m.logOpts)
+			args = string(masked)
+		}
+		result[i].Function.Arguments = m.responseLogText(args, 2048, truncated)
 		if call.ResponseCustomToolCall != nil {
 			result[i].Custom = &relayResponseCustomToolCallLog{
 				CallID: truncateRelayLogText(call.ResponseCustomToolCall.CallID, 256, truncated),
 				Name:   truncateRelayLogText(call.ResponseCustomToolCall.Name, 256, truncated),
-				Input:  truncateRelayLogText(call.ResponseCustomToolCall.Input, 2048, truncated),
+				Input:  m.responseLogText(call.ResponseCustomToolCall.Input, 2048, truncated),
 			}
 			*truncated = true
 		}
@@ -671,11 +716,20 @@ func truncateRelayLogStringPointer(value *string, limit int, truncated *bool) *s
 	return &filtered
 }
 
-func truncateRelayLogStringPointerValue(value *string, limit int, truncated *bool) string {
+// Short fields are masked together in the final JSON. Long fields must also
+// be masked before clipping, while a match across the boundary is still whole.
+func (m *RelayMetrics) responseLogText(value string, limit int, truncated *bool) string {
+	if len(value) > limit {
+		value = m.maskLogText(value)
+	}
+	return truncateRelayLogText(value, limit, truncated)
+}
+
+func (m *RelayMetrics) responseLogStringPointerValue(value *string, limit int, truncated *bool) string {
 	if value == nil {
 		return ""
 	}
-	return truncateRelayLogText(*value, limit, truncated)
+	return m.responseLogText(*value, limit, truncated)
 }
 
 func truncateRelayLogText(value string, limit int, truncated *bool) string {

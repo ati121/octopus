@@ -141,6 +141,45 @@ func TestProjectAccountSupportsAllConfiguredRouteBuckets(t *testing.T) {
 	assertProjectedChannel(t, channelsByGroup, "default::system-one", outbound.OutboundTypeSystemOne, "jev-latest", true)
 }
 
+func TestProjectedChannelRedactModeSurvivesSync(t *testing.T) {
+	ctx := setupProjectTestDB(t)
+	site, account := createProjectionFixture(t, ctx)
+	if _, err := ProjectAccount(ctx, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	channels := loadProjectedChannelsByGroupKey(t, ctx, account.ID)
+	a, b := channels["default"].ID, channels["default::anthropic"].ID
+	on, off, invalid := model.ChannelRedactModeOn, model.ChannelRedactModeOff, model.ChannelRedactMode("bad")
+	save := func(items ...model.SiteProjectedChannelSettingsUpdateRequest) error {
+		return op.UpdateSiteProjectedChannelSettings(site.ID, account.ID, items, ctx)
+	}
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &on}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &off}); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &off}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &invalid}); err == nil {
+		t.Fatal("invalid mode accepted")
+	}
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, ParamOverride: `{"temperature":0.2}`}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ProjectAccount(ctx, account.ID); err != nil {
+		t.Fatal(err)
+	}
+	view, err := op.SiteChannelAccountGet(site.ID, account.ID, ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	modes := map[int]model.ChannelRedactMode{}
+	for _, g := range view.Groups {
+		for _, ch := range g.ProjectedChannels {
+			modes[ch.ChannelID] = ch.RedactMode
+		}
+	}
+	if modes[a] != on || modes[b] != off {
+		t.Fatalf("settings after sync: %v", modes)
+	}
+}
+
 func TestProjectAccountRewritesGroupItemsBeforeRemovingStaleManagedBindings(t *testing.T) {
 	ctx := setupProjectTestDB(t)
 	_, account := createProjectionFixture(t, ctx)

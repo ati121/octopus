@@ -13,6 +13,7 @@ import (
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/redact"
 	"github.com/bestruirui/octopus/internal/relay/balancer"
 	"github.com/bestruirui/octopus/internal/relay/bodycache"
 	"github.com/bestruirui/octopus/internal/server/resp"
@@ -32,6 +33,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 	ctx := c.Request.Context()
 
 	apiKeyID := c.GetInt("api_key_id")
+	apiKeyRedactMode := c.GetString("redact_mode")
 
 	// 缓存请求体，支持多次重试重放
 	bc, err := bodycache.New(c.Request.Body)
@@ -103,6 +105,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	// 初始化 Metrics（Images 独立，避免 b64_json 内存膨胀）
 	metrics := newImagesRelayMetrics(apiKeyID, requestModel, c.Request.UserAgent())
+	if opts, enabled := op.RedactLogOptions(group, apiKeyRedactMode); enabled {
+		metrics.logVault, metrics.logOpts = op.NewRedactVault(), opts
+		imagePrompt = metrics.maskLogText(imagePrompt)
+	}
 	metrics.RequestContent = buildImagesRequestContentForLog(isMultipart, requestModel, imagePrompt, contentType, bc)
 	metrics.StartLog(ctx)
 
@@ -156,7 +162,20 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
 
 		// 尝试一次转发
-		statusCode, written, usage, upstreamCT, fwdErr := imagesAttempt(ctx, c, imageIn, native, channel, usedKey.ChannelKey, item.ModelName)
+		statusCode, written, usage, upstreamCT, redaction, fwdErr := imagesAttempt(ctx, c, imageIn, native, channel, usedKey.ChannelKey, item.ModelName, apiKeyRedactMode)
+		metrics.Redaction = redaction
+
+		// 脱敏策略拦截或引擎 fail-closed：不重试、不切换其他渠道、不计入渠道故障。
+		if redact.IsFailClosed(fwdErr) {
+			status := redactionHTTPStatus(fwdErr)
+			if status == 0 {
+				status = http.StatusServiceUnavailable
+			}
+			span.End(model.AttemptFailed, status, fwdErr.Error())
+			metrics.SaveWithChannelStats(ctx, false, fwdErr, iter.Attempts(), false)
+			resp.Error(c, status, fwdErr.Error())
+			return
+		}
 
 		// 更新 channel key 状态
 		usedKey.StatusCode = statusCode
@@ -227,6 +246,7 @@ type imagesUsage struct {
 }
 
 type imagesRelayMetrics struct {
+	logRedactor
 	APIKeyID          int
 	RequestModel      string
 	RequestAPIKeyName string
@@ -240,6 +260,7 @@ type imagesRelayMetrics struct {
 
 	RequestContent  string
 	ResponseContent string
+	Redaction       *model.RelayLogRedaction
 }
 
 func newImagesRelayMetrics(apiKeyID int, requestModel string, userAgent string) *imagesRelayMetrics {
@@ -377,6 +398,7 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, success bool, err erro
 		TotalAttempts:     len(attempts),
 		RequestContent:    m.RequestContent,
 		ResponseContent:   m.ResponseContent,
+		Redaction:         m.Redaction,
 	}
 
 	if m.RequestAPIKeyName == "" {
@@ -397,6 +419,7 @@ func (m *imagesRelayMetrics) saveLog(ctx context.Context, success bool, err erro
 	}
 
 	setRelayLogOutcome(ctx, &relayLog, success, err)
+	m.maskLogErrors(&relayLog)
 
 	var logErr error
 	if m.LogID != 0 {
@@ -467,12 +490,14 @@ func imagesAttempt(
 	channel *model.Channel,
 	channelKey string,
 	actualModel string,
-) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, err error) {
+	apiKeyRedactMode string,
+) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, redaction *model.RelayLogRedaction, err error) {
 	request := *native
 	request.Model = actualModel
+
 	metrics := &RelayMetrics{}
 	attempt := &relayAttempt{relayRequest: &relayRequest{
-		c: c, inAdapter: &axon.Inbound{Transformer: in}, internalRequest: &transformerModel.InternalLLMRequest{Request: request}, metrics: metrics,
+		c: c, inAdapter: &axon.Inbound{Transformer: in}, internalRequest: &transformerModel.InternalLLMRequest{Request: request}, metrics: metrics, apiKeyRedactMode: apiKeyRedactMode,
 	}, channel: channel, usedKey: model.ChannelKey{ChannelKey: channelKey}, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
 	statusCode, err = attempt.pipelineHTTP(ctx)
 	upstreamCT = c.Writer.Header().Get("Content-Type")
@@ -480,5 +505,5 @@ func imagesAttempt(
 		u := metrics.InternalResponse.Usage
 		usage = &imagesUsage{InputTokens: int(u.PromptTokens), OutputTokens: int(u.CompletionTokens), TotalTokens: int(u.TotalTokens)}
 	}
-	return statusCode, c.Writer.Written(), usage, upstreamCT, err
+	return statusCode, c.Writer.Written(), usage, upstreamCT, metrics.Redaction, err
 }

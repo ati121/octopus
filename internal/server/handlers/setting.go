@@ -36,6 +36,16 @@ func init() {
 				Handle(setSetting),
 		).
 		AddRoute(
+			router.NewRoute("/redact-preview", http.MethodPost).
+				Use(middleware.RequireJSON()).
+				Handle(redactPreview),
+		).
+		AddRoute(
+			router.NewRoute("/redact-settings", http.MethodPost).
+				Use(middleware.RequireJSON()).
+				Handle(saveRedactSettings),
+		).
+		AddRoute(
 			router.NewRoute("/export", http.MethodGet).
 				Handle(exportDB),
 		).
@@ -58,6 +68,10 @@ func setSetting(c *gin.Context) {
 	var setting model.Setting
 	if err := c.ShouldBindJSON(&setting); err != nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	if setting.Key == model.SettingKeyRedactHMACKey {
+		resp.Error(c, http.StatusBadRequest, "setting is managed internally")
 		return
 	}
 	if err := setting.Validate(); err != nil {
@@ -98,6 +112,44 @@ func setSetting(c *gin.Context) {
 		}
 	}
 	resp.Success(c, setting)
+}
+
+func saveRedactSettings(c *gin.Context) {
+	var settings []model.Setting
+	if err := c.ShouldBindJSON(&settings); err != nil {
+		resp.InvalidJSON(c)
+		return
+	}
+	if err := op.SaveRedactSettings(c.Request.Context(), settings); err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
+	resp.Success(c, true)
+}
+
+func redactPreview(c *gin.Context) {
+	var req op.RedactPreviewRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		resp.InvalidJSON(c)
+		return
+	}
+	if len(req.Text) > 64*1024 {
+		resp.Error(c, http.StatusBadRequest, "preview text exceeds 64 KiB limit")
+		return
+	}
+	for key, value := range map[model.SettingKey]any{
+		model.SettingKeyRedactKinds: req.Kinds, model.SettingKeyRedactRules: req.Rules,
+		model.SettingKeyRedactWords: req.Words, model.SettingKeyRedactAllow: req.Allow,
+		model.SettingKeyRedactActions: req.Actions,
+	} {
+		b, _ := json.Marshal(value)
+		s := model.Setting{Key: key, Value: string(b)}
+		if err := s.Validate(); err != nil {
+			resp.Error(c, http.StatusBadRequest, err.Error())
+			return
+		}
+	}
+	resp.Success(c, op.RedactPreview(req))
 }
 
 func exportDB(c *gin.Context) {

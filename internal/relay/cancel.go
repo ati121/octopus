@@ -3,9 +3,11 @@ package relay
 import (
 	"context"
 	"errors"
+	"net/http"
 	"strings"
 
 	dbmodel "github.com/bestruirui/octopus/internal/model"
+	"github.com/bestruirui/octopus/internal/redact"
 	"github.com/bestruirui/octopus/internal/transformer/model"
 )
 
@@ -22,6 +24,13 @@ func setRelayLogOutcome(ctx context.Context, entry *dbmodel.RelayLog, success bo
 		entry.StatusCode = statusClientClosedRequest
 		entry.Error = clientCanceledMessage
 		return
+	}
+	if !success && err != nil {
+		if _, blocked := redact.IsBlocked(err); blocked {
+			entry.StatusCode = http.StatusBadRequest
+		} else if errors.Is(err, redact.ErrRedactionFailed) {
+			entry.StatusCode = http.StatusServiceUnavailable
+		}
 	}
 	if err != nil {
 		entry.Error = err.Error()

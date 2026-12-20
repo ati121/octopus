@@ -87,6 +87,7 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
         max_rpm: apiKey?.max_rpm,
         supported_models: apiKey?.supported_models,
         model_list_mode: apiKey?.model_list_mode === 'deny' ? 'deny' : 'allow',
+        redact_mode: apiKey?.redact_mode === 'on' || apiKey?.redact_mode === 'off' ? apiKey.redact_mode : '',
     }));
     const [maxRPMInput, setMaxRPMInput] = useState(() =>
         apiKey?.max_rpm != null ? String(apiKey.max_rpm) : ''
@@ -342,6 +343,33 @@ function APIKeyForm({ apiKey, isPending, submitLabel, onSubmit, onClose }: APIKe
                 </div>
                 <div className="text-[11px] text-muted-foreground/80">
                     {form.model_list_mode === 'deny' ? t('apiKey.form.modelsHintDeny') : t('apiKey.form.modelsHint')}
+                </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-2 pt-1">
+                <span className="text-xs text-muted-foreground">{t('apiKey.form.redactMode')}</span>
+                <div className="flex items-center gap-1 rounded-lg border border-border/60 p-0.5">
+                    {(['', 'on', 'off'] as const).map((mode) => (
+                        <button
+                            key={mode || 'inherit'}
+                            type="button"
+                            disabled={isPending}
+                            aria-pressed={(form.redact_mode ?? '') === mode}
+                            onClick={() => updateForm({ redact_mode: mode })}
+                            className={cn(
+                                'rounded-md px-2 py-0.5 text-[11px] transition-colors',
+                                (form.redact_mode ?? '') === mode
+                                    ? 'bg-primary text-primary-foreground'
+                                    : 'text-muted-foreground hover:bg-muted/40'
+                            )}
+                        >
+                            {mode === 'on'
+                                ? t('apiKey.form.redactModeOn')
+                                : mode === 'off'
+                                    ? t('apiKey.form.redactModeOff')
+                                    : t('apiKey.form.redactModeInherit')}
+                        </button>
+                    ))}
                 </div>
             </div>
 

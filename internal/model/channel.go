@@ -74,6 +74,34 @@ func (m ChannelWSMode) Normalize() ChannelWSMode {
 	}
 }
 
+type ChannelRedactMode string
+
+const (
+	ChannelRedactModeInherit ChannelRedactMode = "inherit"
+	ChannelRedactModeOn      ChannelRedactMode = "on"
+	ChannelRedactModeOff     ChannelRedactMode = "off"
+)
+
+func (m ChannelRedactMode) Normalize() ChannelRedactMode {
+	switch strings.ToLower(strings.TrimSpace(string(m))) {
+	case string(ChannelRedactModeOn):
+		return ChannelRedactModeOn
+	case string(ChannelRedactModeOff):
+		return ChannelRedactModeOff
+	default:
+		return ChannelRedactModeInherit
+	}
+}
+
+func (m ChannelRedactMode) Valid() bool {
+	switch strings.ToLower(strings.TrimSpace(string(m))) {
+	case "", string(ChannelRedactModeInherit), string(ChannelRedactModeOn), string(ChannelRedactModeOff):
+		return true
+	default:
+		return false
+	}
+}
+
 // ChannelModelTypes 为渠道内的单个模型指定出站类型（模型名 -> 类型），
 // 优先级高于渠道级 Type；未出现在表里的模型沿用渠道级 Type。
 type ChannelModelTypes map[string]outbound.OutboundType
@@ -116,6 +144,7 @@ type Channel struct {
 	AutoGroup       AutoGroupType         `json:"auto_group" gorm:"default:0"`
 	CustomHeader    []CustomHeader        `json:"custom_header" gorm:"serializer:json"`
 	WSMode          ChannelWSMode         `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
+	RedactMode      ChannelRedactMode     `json:"redact_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
 	ParamOverride   *string               `json:"param_override"`
 	// EndpointPath 覆盖出站协议默认的请求路径，例如把 System One 的默认
 	// /systemone 改成上游实际暴露的 /decisions。留空时沿用协议默认路径。
@@ -199,6 +228,7 @@ type ChannelUpdateRequest struct {
 	AutoGroup       *AutoGroupType         `json:"auto_group,omitempty"`
 	CustomHeader    *[]CustomHeader        `json:"custom_header,omitempty"`
 	WSMode          *ChannelWSMode         `json:"ws_mode,omitempty"`
+	RedactMode      *ChannelRedactMode     `json:"redact_mode,omitempty"`
 	ChannelProxy    *string                `json:"-"`
 	ParamOverride   *string                `json:"param_override,omitempty"`
 	EndpointPath    *string                `json:"endpoint_path,omitempty"`

@@ -73,6 +73,7 @@ type SiteProjectedChannelSettings struct {
 	AutoGroup      AutoGroupType      `json:"auto_group"`
 	EffectiveGroup AutoGroupType      `json:"effective_auto_group"`
 	ParamOverride  string             `json:"param_override"`
+	RedactMode     ChannelRedactMode  `json:"redact_mode"`
 	GlobalOverride bool               `json:"global_override"`
 }
 
@@ -128,9 +129,10 @@ type SiteModelDisableUpdateRequest struct {
 }
 
 type SiteProjectedChannelSettingsUpdateRequest struct {
-	ChannelID     int           `json:"channel_id" binding:"required"`
-	AutoGroup     AutoGroupType `json:"auto_group"`
-	ParamOverride string        `json:"param_override"`
+	ChannelID     int                `json:"channel_id" binding:"required"`
+	AutoGroup     AutoGroupType      `json:"auto_group"`
+	ParamOverride string             `json:"param_override"`
+	RedactMode    *ChannelRedactMode `json:"redact_mode,omitempty"`
 }
 
 type SiteManualModelAddRequest struct {

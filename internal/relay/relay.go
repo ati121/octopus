@@ -14,6 +14,7 @@ import (
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/outlierwindow"
+	"github.com/bestruirui/octopus/internal/redact"
 	"github.com/bestruirui/octopus/internal/relay/balancer"
 	"github.com/bestruirui/octopus/internal/server/resp"
 	"github.com/bestruirui/octopus/internal/transformer/axon"
@@ -71,6 +72,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	requestModel := internalRequest.Model
 	apiKeyID := c.GetInt("api_key_id")
+	apiKeyRedactMode := c.GetString("redact_mode")
 
 	// 获取通道分组
 	group, err := op.GroupGetEnabledMap(requestModel, c.Request.Context())
@@ -118,6 +120,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		}
 	}
 	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, originalRequest, c.Request.UserAgent())
+	metrics.protectLog(group, apiKeyRedactMode)
 	metrics.StartLog(c.Request.Context())
 	// StartLog 之后这条记录就挂在 op 的在途表里了，只有终态更新会摘掉它。兜底覆盖
 	// 未显式 Save 的提前返回和被 gin.CustomRecovery 吞掉的 panic；已完成时是空操作。
@@ -140,16 +143,17 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	// 请求级上下文
 	req := &relayRequest{
-		c:               c,
-		inAdapter:       inAdapter,
-		internalRequest: internalRequest,
-		metrics:         metrics,
-		apiKeyID:        apiKeyID,
-		requestModel:    requestModel,
-		groupID:         group.ID,
-		groupSessionTTL: group.SessionKeepTime,
-		rawBody:         rawBody,
-		heartbeat:       hb,
+		c:                c,
+		inAdapter:        inAdapter,
+		internalRequest:  internalRequest,
+		metrics:          metrics,
+		apiKeyID:         apiKeyID,
+		apiKeyRedactMode: apiKeyRedactMode,
+		requestModel:     requestModel,
+		groupID:          group.ID,
+		groupSessionTTL:  group.SessionKeepTime,
+		rawBody:          rawBody,
+		heartbeat:        hb,
 	}
 
 	iter := balancer.NewIteratorWithPreference(group, apiKeyID, requestModel, preferredSticky)
@@ -280,9 +284,20 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			}
 
 			result = ra.attempt()
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
 				break
 			}
+		}
+
+		// 脱敏策略拦截（400）或引擎 fail-closed 错误（503）：严禁重试或切换其他渠道，不计入渠道故障与熔断。
+		if redact.IsFailClosed(result.Err) {
+			status := redactionHTTPStatus(result.Err)
+			if status == 0 {
+				status = http.StatusServiceUnavailable
+			}
+			metrics.SaveWithChannelStats(c.Request.Context(), false, result.Err, iter.Attempts(), false)
+			hb.FlushOrError(c, status, result.Err.Error())
+			return
 		}
 
 		// 同通道重试耗尽后记录熔断器失败
@@ -462,6 +477,19 @@ func (ra *relayAttempt) attempt() attemptResult {
 	}
 
 	// ====== 失败 ======
+	if redact.IsFailClosed(fwdErr) {
+		status := redactionHTTPStatus(fwdErr)
+		if status == 0 {
+			status = statusCode
+		}
+		span.End(dbmodel.AttemptFailed, status, fwdErr.Error())
+		return attemptResult{
+			Success:    false,
+			Written:    false,
+			Err:        fwdErr,
+			StatusCode: status,
+		}
+	}
 	if isFirstTokenTimeout(ra.requestContext(), fwdErr) {
 		op.ChannelKeyUpdate(ra.usedKey)
 		span.End(dbmodel.AttemptFailed, statusCode, "timeout=first_token: "+fwdErr.Error())
@@ -674,6 +702,9 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 	budget = ra.attachRequestTimeout(budget)
 	defer ra.closeFirstTokenBudget()
 	_, err = ra.runPipeline(budget.Context(), wsAdapter, transport)
+	if status := redactionHTTPStatus(err); status != 0 {
+		return status, err
+	}
 	if err != nil {
 		log.Debugf("upstream WS stream failed (channel=%s, key=%d, continuation=%t, written=%t, err=%v)",
 			ra.channel.Name, ra.usedKey.ID, continuation, ra.getStreamWriter().Written(), err)

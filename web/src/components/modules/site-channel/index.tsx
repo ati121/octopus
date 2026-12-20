@@ -4,6 +4,8 @@ import { forwardRef, memo, useCallback, useEffect, useImperativeHandle, useMemo,
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslations } from 'next-intl';
+import type { ChannelRedactMode } from '@/api/endpoints/channel';
+import { RedactModeSelect } from '@/components/modules/channel/RedactModeSelect';
 import { motion } from 'motion/react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -1381,7 +1383,8 @@ function SiteAccountPanel({
     const [editingProjectedGroup, setEditingProjectedGroup] = useState<SiteChannelGroup | null>(null);
     const [editingAdvancedGroup, setEditingAdvancedGroup] = useState<SiteChannelGroup | null>(null);
     const [selectedAdvancedChannelId, setSelectedAdvancedChannelId] = useState<number | null>(null);
-    const [advancedForm, setAdvancedForm] = useState<Record<number, { param_override: string }>>({});
+    type AdvancedFields = { param_override: string; redact_mode: ChannelRedactMode };
+    const [advancedForm, setAdvancedForm] = useState<Record<number, AdvancedFields>>({});
     const [addingManualGroup, setAddingManualGroup] = useState<SiteChannelGroup | null>(null);
     const [manualModelsInput, setManualModelsInput] = useState('');
     const [manualModelRouteType, setManualModelRouteType] = useState<SiteModelRouteType>('openai_chat');
@@ -1709,10 +1712,11 @@ function SiteAccountPanel({
     };
 
     const handleOpenAdvancedSettings = (group: SiteChannelGroup) => {
-        const form: Record<number, { param_override: string }> = {};
+        const form: Record<number, AdvancedFields> = {};
         group.projected_channels.forEach((channel) => {
             form[channel.channel_id] = {
                 param_override: channel.param_override ?? '',
+                redact_mode: channel.redact_mode,
             };
         });
         setEditingAdvancedGroup(group);
@@ -1783,10 +1787,10 @@ function SiteAccountPanel({
         });
     };
 
-    const handleAdvancedParamChange = (channelId: number, value: string) => {
+    const updateAdvancedFields = (channelId: number, fields: Partial<AdvancedFields>) => {
         setAdvancedForm((current) => ({
             ...current,
-            [channelId]: { ...(current[channelId] ?? { param_override: '' }), param_override: value },
+            [channelId]: { ...current[channelId], ...fields },
         }));
     };
 
@@ -1819,6 +1823,7 @@ function SiteAccountPanel({
         const payload = editingAdvancedGroup.projected_channels.map((channel) => ({
             channel_id: channel.channel_id,
             auto_group: channel.auto_group,
+            redact_mode: advancedForm[channel.channel_id]?.redact_mode,
             param_override: advancedForm[channel.channel_id]?.param_override?.trim() ?? '',
         }));
         advancedMutation.mutate(payload, {
@@ -2599,7 +2604,7 @@ function SiteAccountPanel({
 
                             {selectedAdvancedChannel ? (() => {
                                 const channel = selectedAdvancedChannel;
-                                const form = advancedForm[channel.channel_id] ?? { param_override: channel.param_override ?? '' };
+                                const form = advancedForm[channel.channel_id] ?? channel;
                                 return (
                                     <div className="space-y-4 rounded-2xl border border-border/60 bg-muted/10 p-4">
                                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -2610,11 +2615,15 @@ function SiteAccountPanel({
                                         </div>
 
                                         <div className="space-y-4">
+                                            <RedactModeSelect
+                                                value={form.redact_mode}
+                                                onChange={(redact_mode) => updateAdvancedFields(channel.channel_id, { redact_mode })}
+                                            />
                                             <label className="grid gap-2 text-sm">
                                                 <span className="font-medium">{t('siteChannel.advanced.paramOverride')}</span>
                                                 <textarea
                                                     value={form.param_override}
-                                                    onChange={(event) => handleAdvancedParamChange(channel.channel_id, event.target.value)}
+                                                    onChange={(event) => updateAdvancedFields(channel.channel_id, { param_override: event.target.value })}
                                                     placeholder={t('siteChannel.advanced.paramOverridePlaceholder')}
                                                     className="min-h-40 rounded-xl border border-border bg-background px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                                 />

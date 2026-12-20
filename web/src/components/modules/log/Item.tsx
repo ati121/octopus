@@ -1,7 +1,7 @@
 'use client';
 
 import { memo, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
-import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link } from 'lucide-react';
+import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
 import { durationPairText, formatOutputSpeed, liveLogElapsedMs } from '@/lib/log-duration';
@@ -442,6 +442,59 @@ function RetryBadgeWithTooltip({ channelName, brandColor, attempts }: RetryBadge
     );
 }
 
+function RedactionBadge({ log }: { log: RelayLog }) {
+    const t = useTranslations('log.card');
+    const r = log.redaction;
+    if (!r) return null;
+    const masked = r.masked_count ?? 0;
+    const restored = r.restored_count ?? 0;
+    const warned = r.warned_count ?? 0;
+    if (!r.blocked && masked === 0 && restored === 0 && warned === 0) return null;
+
+    if (r.blocked) {
+        return (
+            <Tooltip>
+                <TooltipTrigger asChild>
+                    <Badge
+                        variant="secondary"
+                        className="shrink-0 gap-1 px-1.5 py-0 text-xs bg-destructive/15 text-destructive"
+                    >
+                        <ShieldAlert className="size-3.5 shrink-0" />
+                        {t('redactionBlocked')}
+                    </Badge>
+                </TooltipTrigger>
+                <TooltipContent>{t('redactionBlockedTooltip', { count: masked })}</TooltipContent>
+            </Tooltip>
+        );
+    }
+
+    const label = masked > 0
+        ? (restored > 0 ? t('redactionMaskedRestored', { masked, restored }) : t('redactionMasked', { count: masked }))
+        : t('redactionWarned', { count: warned });
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <Badge
+                    variant="secondary"
+                    className={cn(
+                        'shrink-0 gap-1 px-1.5 py-0 text-xs',
+                        masked > 0
+                            ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-amber-500/15 text-amber-700 dark:text-amber-300',
+                    )}
+                >
+                    <ShieldCheck className="size-3.5 shrink-0" />
+                    {label}
+                </Badge>
+            </TooltipTrigger>
+            <TooltipContent>
+                {t('redactionTooltip', { masked, restored, warned, unresolved: r.unresolved_count ?? 0 })}
+            </TooltipContent>
+        </Tooltip>
+    );
+}
+
 function WSModeBadge({ log }: { log: RelayLog }) {
     const t = useTranslations('log.card');
     const modeMeta = getWSBadgeMeta(log.ws_mode, log.used_ws, t);
@@ -655,6 +708,7 @@ function LogDetailDialog({
         request_preview: detailLog.request_preview ?? log.request_preview,
         request_preview_gap: detailLog.request_preview == null ? log.request_preview_gap : detailLog.request_preview_gap,
         response_content: detailLog.response_content,
+        redaction: detailLog.redaction ?? log.redaction,
     } : log;
 
     // 仅在弹窗展开到位且尚未开始关闭时渲染长正文，让放大和缩回变形只缩放轻盈框体。
@@ -696,11 +750,31 @@ function LogDetailDialog({
                         <Pin className="size-3.5 shrink-0 text-amber-500" />
                     ) : null}
                 </div>
-                <WSModeBadge log={log} />
+                <div className="flex items-center gap-1.5 shrink-0">
+                    <RedactionBadge log={displayLog} />
+                    <WSModeBadge log={log} />
+                </div>
             </MorphingDialogTitle>
 
             <MorphingDialogDescription className="flex-1 min-h-0" disableLayoutAnimation>
                 <div className="flex flex-col min-h-0 h-full gap-4">
+                    {displayLog.redaction && (displayLog.redaction.hits?.length || displayLog.redaction.blocked || (displayLog.redaction.masked_count ?? 0) > 0 || (displayLog.redaction.warned_count ?? 0) > 0) ? (
+                        <div className="rounded-2xl border border-emerald-500/20 bg-emerald-500/5 px-3.5 py-2.5 text-xs flex flex-wrap items-center gap-2 shrink-0">
+                            <span className="inline-flex items-center gap-1.5 font-medium text-emerald-700 dark:text-emerald-300">
+                                {displayLog.redaction.blocked ? <ShieldAlert className="size-3.5 text-destructive" /> : <ShieldCheck className="size-3.5" />}
+                                {t('redactionSummary', {
+                                    masked: displayLog.redaction.masked_count ?? 0,
+                                    restored: displayLog.redaction.restored_count ?? 0,
+                                    warned: displayLog.redaction.warned_count ?? 0,
+                                })}
+                            </span>
+                            {(displayLog.redaction.hits ?? []).map((hit, idx) => (
+                                <Badge key={idx} variant="outline" className="font-mono text-[11px] bg-background/80">
+                                    {hit.kind} ({hit.action}) · {hit.len} × {hit.count}
+                                </Badge>
+                            ))}
+                        </div>
+                    ) : null}
                     {showDiagnosticPanel ? (
                         <div
                             className={cn(
@@ -1087,7 +1161,10 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                         <Pin className="size-3.5 shrink-0 text-amber-500" />
                                     ) : null}
                                 </div>
-                                <WSModeBadge log={log} />
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                    <RedactionBadge log={log} />
+                                    <WSModeBadge log={log} />
+                                </div>
                             </div>
                             <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-[minmax(0,0.9fr)_minmax(0,0.85fr)_minmax(0,1.05fr)_minmax(0,1.55fr)_minmax(0,1.2fr)_minmax(0,1fr)] gap-x-4 gap-y-2 text-xs tabular-nums text-muted-foreground">
                                 <div className="flex items-center gap-1.5">

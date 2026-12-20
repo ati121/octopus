@@ -1,4 +1,4 @@
-import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelWSMode, useFetchModel } from '@/api/endpoints/channel';
+import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelRedactMode, type ChannelWSMode, useFetchModel } from '@/api/endpoints/channel';
 import { ProxySelector } from '@/components/modules/proxy-pool/ProxySelector';
 import {
     Select,
@@ -12,6 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { toast } from '@/components/common/Toast';
 import { useTranslations } from 'next-intl';
+import { RedactModeSelect } from './RedactModeSelect';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X, Plus } from 'lucide-react';
 import { CHANNEL_TYPE_OPTIONS, ModelBadge } from './ModelBadge';
@@ -31,6 +32,7 @@ export interface ChannelFormData {
     base_urls: Channel['base_urls'];
     custom_header: Channel['custom_header'];
     ws_mode: ChannelWSMode;
+    redact_mode: ChannelRedactMode;
     proxy_mode: Channel['proxy_mode'];
     proxy_config_id: number | null;
     proxy_url: string;
@@ -549,6 +551,11 @@ export function ChannelForm({
                     allowCustom
                 />
             </div>
+
+            <RedactModeSelect
+                value={formData.redact_mode}
+                onChange={(redact_mode) => onFormDataChange({ ...formData, redact_mode })}
+            />
 
             <Accordion type="single" collapsible className="w-full border rounded-xl bg-card">
                 <AccordionItem value="advanced" className="border-none">

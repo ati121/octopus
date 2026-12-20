@@ -10,6 +10,7 @@ import (
 
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/redact"
 	"github.com/bestruirui/octopus/internal/relay/balancer"
 	"github.com/bestruirui/octopus/internal/transformer/axon"
 	"github.com/bestruirui/octopus/internal/transformer/inbound"
@@ -52,6 +53,7 @@ func HandleWSResponse(c *gin.Context) {
 	defer cancel()
 
 	apiKeyID := c.GetInt("api_key_id")
+	apiKeyRedactMode := c.GetString("redact_mode")
 	supportedModels := c.GetString("supported_models")
 	modelListMode := c.GetString("model_list_mode")
 
@@ -100,7 +102,7 @@ func HandleWSResponse(c *gin.Context) {
 			continue
 		}
 
-		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, supportedModels, modelListMode, c.Request.UserAgent(), downstreamSessionID, conversationState)
+		conversationState = processWSResponseCreate(ctx, conn, data, apiKeyID, apiKeyRedactMode, supportedModels, modelListMode, c.Request.UserAgent(), downstreamSessionID, conversationState)
 	}
 }
 
@@ -109,6 +111,7 @@ func processWSResponseCreate(
 	conn *websocket.Conn,
 	data []byte,
 	apiKeyID int,
+	apiKeyRedactMode string,
 	supportedModels string,
 	modelListMode string,
 	userAgent string,
@@ -219,7 +222,7 @@ func processWSResponseCreate(
 	}
 
 	requestModel = executionRequest.Model
-	req, group, err := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, cloneInternalRequest(executionRequest), originalRequest, preferredSticky, bodyBytes, userAgent)
+	req, group, err := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, apiKeyRedactMode, requestModel, cloneInternalRequest(executionRequest), originalRequest, preferredSticky, bodyBytes, userAgent)
 	if err != nil {
 		status := 404
 		code := "model_not_found"
@@ -253,7 +256,7 @@ func processWSResponseCreate(
 			apiKeyID, requestModel, failedPreviousResponseID, result.ResetConversation)
 		balancer.DeleteSticky(apiKeyID, requestModel)
 		replayedRequest := conversationState.BuildReplayRequest(originalRequest)
-		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes, userAgent)
+		replayReq, replayGroup, replayErr := newWSRelayRequest(ctx, conn, inAdapter, apiKeyID, apiKeyRedactMode, requestModel, replayedRequest, originalRequest, preferredSticky, bodyBytes, userAgent)
 		if replayErr == nil {
 			replayReq.metrics.SetWSMode(dbmodel.RelayLogWSModeReplay)
 			replayReq.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReplay)
@@ -422,6 +425,7 @@ func newWSRelayRequest(
 	conn *websocket.Conn,
 	inAdapter transformerModel.Inbound,
 	apiKeyID int,
+	apiKeyRedactMode string,
 	requestModel string,
 	executionRequest *transformerModel.InternalLLMRequest,
 	metricsRequest *transformerModel.InternalLLMRequest,
@@ -439,18 +443,21 @@ func newWSRelayRequest(
 		return nil, nil, fmt.Errorf("no available channel")
 	}
 
+	metrics := NewRelayMetrics(apiKeyID, requestModel, rawBody, metricsRequest, userAgent)
+	metrics.protectLog(group, apiKeyRedactMode)
 	return &relayRequest{
-		c:               nil,
-		ctx:             ctx,
-		inAdapter:       inAdapter,
-		internalRequest: executionRequest,
-		metrics:         NewRelayMetrics(apiKeyID, requestModel, rawBody, metricsRequest, userAgent),
-		apiKeyID:        apiKeyID,
-		requestModel:    requestModel,
-		groupID:         group.ID,
-		groupSessionTTL: group.SessionKeepTime,
-		iter:            iter,
-		streamWriter:    NewWSStreamWriter(ctx, conn),
+		c:                nil,
+		ctx:              ctx,
+		inAdapter:        inAdapter,
+		internalRequest:  executionRequest,
+		metrics:          metrics,
+		apiKeyID:         apiKeyID,
+		apiKeyRedactMode: apiKeyRedactMode,
+		requestModel:     requestModel,
+		groupID:          group.ID,
+		groupSessionTTL:  group.SessionKeepTime,
+		iter:             iter,
+		streamWriter:     NewWSStreamWriter(ctx, conn),
 	}, &group, nil
 }
 
@@ -589,9 +596,21 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 			}
 
 			result = ra.attempt()
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
 				break
 			}
+		}
+
+		if redact.IsFailClosed(result.Err) {
+			status := redactionHTTPStatus(result.Err)
+			code := "redaction_failed"
+			if status == http.StatusBadRequest {
+				code = "redaction_blocked"
+			} else if status == 0 {
+				status = http.StatusServiceUnavailable
+			}
+			publicErr := wsPublicError{Status: status, Code: code, Message: result.Err.Error()}
+			return wsRelayResult{Err: result.Err, PublicError: &publicErr}
 		}
 
 		if !result.Success && !result.Written && !result.Canceled && !result.ResetConversation {

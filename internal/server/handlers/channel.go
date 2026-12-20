@@ -105,6 +105,11 @@ func createChannel(c *gin.Context) {
 		respondChannelValidationFailed(c, err)
 		return
 	}
+	if !channel.RedactMode.Valid() {
+		respondChannelValidationFailed(c, apperror.New(apperror.CodeCommonValidationFailed, "invalid redact_mode"))
+		return
+	}
+	channel.RedactMode = channel.RedactMode.Normalize()
 	modelTypes, err := channel.ModelTypes.Normalize()
 	if err != nil {
 		respondChannelValidationFailed(c, err)
@@ -171,6 +176,14 @@ func updateChannel(c *gin.Context) {
 			respondChannelValidationFailed(c, err)
 			return
 		}
+	}
+	if req.RedactMode != nil {
+		if !req.RedactMode.Valid() {
+			respondChannelValidationFailed(c, apperror.New(apperror.CodeCommonValidationFailed, "invalid redact_mode"))
+			return
+		}
+		normalized := req.RedactMode.Normalize()
+		req.RedactMode = &normalized
 	}
 	if req.ModelTypes != nil {
 		modelTypes, err := req.ModelTypes.Normalize()

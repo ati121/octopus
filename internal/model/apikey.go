@@ -13,6 +13,22 @@ type APIKey struct {
 	SupportedModels string `json:"supported_models,omitempty"`
 	// ModelListMode is "allow" (default/legacy whitelist) or "deny" (blacklist).
 	ModelListMode string `json:"model_list_mode,omitempty" gorm:"type:varchar(16);not null;default:''"`
+	// RedactMode is "" / "inherit" (follow global), "on" (force redact), or "off" (skip redact).
+	RedactMode string `json:"redact_mode,omitempty" gorm:"type:varchar(16);not null;default:''"`
+}
+
+// NormalizeAPIKeyRedactMode validates and normalizes an API key's redaction mode.
+func NormalizeAPIKeyRedactMode(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "", "inherit":
+		return "", true
+	case "on":
+		return "on", true
+	case "off":
+		return "off", true
+	default:
+		return "", false
+	}
 }
 
 // ModelAllowed reports whether modelName is permitted by this API key's model-list policy.

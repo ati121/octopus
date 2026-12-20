@@ -33,6 +33,7 @@ func normalizeChannelProxyFields(channel *model.Channel) {
 	if channel == nil {
 		return
 	}
+	channel.RedactMode = channel.RedactMode.Normalize()
 	if channel.ProxyMode == "" {
 		channel.ProxyMode = model.ProxyUsageModeDirect
 	}
@@ -60,6 +61,7 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return err
 	}
 	channel.ModelListPath = modelListPath
+	channel.RedactMode = channel.RedactMode.Normalize()
 	if channel.ProxyMode == "" {
 		channel.ProxyMode = model.ProxyUsageModeDirect
 	}
@@ -354,6 +356,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	if req.WSMode != nil {
 		selectFields = append(selectFields, "ws_mode")
 		updates.WSMode = req.WSMode.Normalize()
+	}
+	if req.RedactMode != nil {
+		selectFields = append(selectFields, "redact_mode")
+		updates.RedactMode = req.RedactMode.Normalize()
 	}
 	if req.ParamOverride != nil {
 		selectFields = append(selectFields, "param_override")

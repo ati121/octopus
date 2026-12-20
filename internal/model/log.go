@@ -51,6 +51,24 @@ const (
 	RelayLogWSRecoveryDowngrade RelayLogWSRecovery = "downgrade" // WebSocket 不可用后降级到 HTTP
 )
 
+// RelayLogRedactionHit 仅记录脱敏类别、动作、长度和次数。
+type RelayLogRedactionHit struct {
+	Kind   string `json:"kind"`
+	Action string `json:"action"` // mask / warn / block
+	Len    int    `json:"len"`
+	Count  int    `json:"count"`
+}
+
+// RelayLogRedaction 记录单次请求的脱敏统计与命中摘要（仅驻留进程内存）。
+type RelayLogRedaction struct {
+	MaskedCount     int                    `json:"masked_count,omitempty"`
+	WarnedCount     int                    `json:"warned_count,omitempty"`
+	Blocked         bool                   `json:"blocked,omitempty"`
+	RestoredCount   int                    `json:"restored_count,omitempty"`
+	UnresolvedCount int                    `json:"unresolved_count,omitempty"`
+	Hits            []RelayLogRedactionHit `json:"hits,omitempty"`
+}
+
 type RelayLog struct {
 	ID                   int64               `json:"id" gorm:"primaryKey;autoIncrement:false"` // Snowflake ID
 	Time                 int64               `json:"time"`                                     // 时间戳（秒）
@@ -86,4 +104,5 @@ type RelayLog struct {
 	WSMode               *RelayLogWSMode     `json:"ws_mode,omitempty"`                        // 上游 WebSocket 会话模式
 	WSExecMode           *RelayLogWSExecMode `json:"ws_exec_mode,omitempty"`                   // 上游 WebSocket 事件处理方式
 	WSRecovery           *RelayLogWSRecovery `json:"ws_recovery,omitempty"`                    // 本次请求触发的恢复动作
+	Redaction            *RelayLogRedaction  `json:"redaction,omitempty" gorm:"-"`             // 隐私脱敏摘要（仅内存）
 }

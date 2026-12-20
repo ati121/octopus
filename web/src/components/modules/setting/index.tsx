@@ -10,6 +10,7 @@ import { SettingReliability } from './Reliability';
 import { SettingSyncTasks } from './SyncTasks';
 import { SettingData } from './Data';
 import { SettingUpstreamRequest } from './UpstreamRequest';
+import { SettingPrivacy } from './Privacy';
 
 export function Setting() {
     return (
@@ -22,6 +23,7 @@ export function Setting() {
                 <SettingAccount key="setting-account" />
                 <SettingReliability key="setting-reliability" />
                 <SettingSyncTasks key="setting-sync-tasks" />
+                <SettingPrivacy key="setting-privacy" />
                 <SettingUpstreamRequest key="setting-upstream-request" />
                 <SettingData key="setting-data" />
             </PageWrapper>
