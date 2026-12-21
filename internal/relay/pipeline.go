@@ -266,7 +266,10 @@ func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 	budget := ra.attachFirstTokenBudget((&http.Request{}).WithContext(ctx))
 	budget = ra.attachRequestTimeout(budget)
 	defer ra.closeFirstTokenBudget()
-	executor := httpclient.NewHttpClientWithClient(&managedClient)
+	var executor axonpipeline.Executor = httpclient.NewHttpClientWithClient(&managedClient)
+	if ra.channel.RequestZstd {
+		executor = zstdHTTPExecutor{executor}
+	}
 	return ra.runPipeline(budget.Context(), out, executor)
 }
 

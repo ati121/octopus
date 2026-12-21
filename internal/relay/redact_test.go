@@ -96,6 +96,7 @@ func TestRelayRedactWebSocket(t *testing.T) {
 			return
 		}
 		defer conn.CloseNow()
+		conn.SetReadLimit(128 << 10)
 		_, data, err := conn.Read(ctx)
 		if err != nil || !strings.Contains(gjson.GetBytes(data, "input").Raw, ph) || bytes.Contains(data, []byte("ws-private")) {
 			t.Errorf("unexpected upstream frame: %s, %v", data, err)
@@ -115,6 +116,7 @@ func TestRelayRedactWebSocket(t *testing.T) {
 	}))
 	defer server.Close()
 	ch := &model.Channel{Name: "privacy-ws", Enabled: true, Type: outbound.OutboundTypeOpenAIResponse, WSMode: model.ChannelWSModeTransform, Model: "gpt-4o", BaseUrls: []model.BaseUrl{{URL: server.URL + "/v1"}}, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "fixture"}}}
+	ch.RequestZstd = true // Even large frames must remain JSON over WebSocket.
 	if err := op.ChannelCreate(ch, ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -122,7 +124,7 @@ func TestRelayRedactWebSocket(t *testing.T) {
 	client, downstream := newTestWSConnPair(t)
 	defer client.CloseNow()
 	defer downstream.CloseNow()
-	body := []byte(`{"type":"response.create","model":"privacy-ws","input":"ws-private"}`)
+	body := []byte(`{"type":"response.create","model":"privacy-ws","input":"ws-private ` + strings.Repeat("ws ", 12000) + `"}`)
 	send := func() { processWSResponseCreate(ctx, downstream, body, 1, "on", "", "", "", "privacy-session", nil) }
 	send()
 	var text string

@@ -141,7 +141,7 @@ func TestProjectAccountSupportsAllConfiguredRouteBuckets(t *testing.T) {
 	assertProjectedChannel(t, channelsByGroup, "default::system-one", outbound.OutboundTypeSystemOne, "jev-latest", true)
 }
 
-func TestProjectedChannelRedactModeSurvivesSync(t *testing.T) {
+func TestProjectedChannelAdvancedSettingsSurviveSync(t *testing.T) {
 	ctx := setupProjectTestDB(t)
 	site, account := createProjectionFixture(t, ctx)
 	if _, err := ProjectAccount(ctx, account.ID); err != nil {
@@ -153,7 +153,7 @@ func TestProjectedChannelRedactModeSurvivesSync(t *testing.T) {
 	save := func(items ...model.SiteProjectedChannelSettingsUpdateRequest) error {
 		return op.UpdateSiteProjectedChannelSettings(site.ID, account.ID, items, ctx)
 	}
-	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &on}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &off}); err != nil {
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &on, RequestZstd: new(true)}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &off}); err != nil {
 		t.Fatal(err)
 	}
 	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &off}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &invalid}); err == nil {
@@ -173,10 +173,19 @@ func TestProjectedChannelRedactModeSurvivesSync(t *testing.T) {
 	for _, g := range view.Groups {
 		for _, ch := range g.ProjectedChannels {
 			modes[ch.ChannelID] = ch.RedactMode
+			if ch.RequestZstd != (ch.ChannelID == a) {
+				t.Errorf("channel %d: request_zstd = %v after sync", ch.ChannelID, ch.RequestZstd)
+			}
 		}
 	}
 	if modes[a] != on || modes[b] != off {
 		t.Fatalf("settings after sync: %v", modes)
+	}
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RequestZstd: new(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if ch, err := op.ChannelGet(a, ctx); err != nil || ch.RequestZstd {
+		t.Fatalf("could not disable request compression: %v", err)
 	}
 }
 

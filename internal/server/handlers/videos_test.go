@@ -27,6 +27,7 @@ import (
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 	"github.com/bestruirui/octopus/internal/utils/iolimit"
 	"github.com/gin-gonic/gin"
+	"github.com/klauspost/compress/zstd"
 	"github.com/tidwall/gjson"
 )
 
@@ -363,11 +364,43 @@ func TestVideoLifecycle(t *testing.T) {
 	}
 }
 
-func TestVideoMultipartRedaction(t *testing.T) {
+func TestVideoRequestZstd(t *testing.T) {
 	var calls atomic.Int32
-	images := [][]byte{{0x89, 0x50, 0x00, 0xff}, []byte("private-term\x00\xff")}
+	prompt := strings.Repeat("ocean waves ", 4096)
 	f := setupVideos(t, func(w http.ResponseWriter, r *http.Request) {
 		calls.Add(1)
+		if r.Header.Get("Content-Encoding") != "zstd" || r.ContentLength >= int64(len(prompt)) {
+			t.Error("expected compressed video JSON")
+		}
+		decoder, err := zstd.NewReader(r.Body)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer decoder.Close()
+		body, err := io.ReadAll(decoder)
+		if err != nil || gjson.GetBytes(body, "prompt").String() != prompt || gjson.GetBytes(body, "quality").String() != "high" {
+			t.Errorf("invalid video payload: %v", err)
+		}
+		io.WriteString(w, `{"id":"video_zstd","status":"completed"}`)
+	}, outbound.OutboundTypeOpenAIChat)
+	if _, err := op.ChannelUpdate(&model.ChannelUpdateRequest{ID: f.channel.ID, RequestZstd: new(true)}, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, f.owner, "POST", "/v1/videos", strings.Replace(videoBody, "sunset", prompt, 1), nil, 200)
+	if calls.Load() != 1 {
+		t.Fatal("expected a single video submission")
+	}
+}
+
+func TestVideoMultipartRedaction(t *testing.T) {
+	var calls atomic.Int32
+	images := [][]byte{bytes.Repeat([]byte{0x89, 0x50, 0x00, 0xff}, 10000), []byte("private-term\x00\xff")}
+	f := setupVideos(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Header.Get("Content-Encoding") != "" {
+			t.Error("multipart request was encoded")
+		}
 		if err := r.ParseMultipartForm(1 << 20); err != nil {
 			t.Error(err)
 			return
@@ -400,6 +433,9 @@ func TestVideoMultipartRedaction(t *testing.T) {
 		}
 		json.NewEncoder(w).Encode(map[string]string{"id": "video_form", "prompt": r.FormValue("prompt"), "url": "https://example.invalid/private-url"})
 	}, outbound.OutboundTypeOpenAIChat)
+	if _, err := op.ChannelUpdate(&model.ChannelUpdateRequest{ID: f.channel.ID, RequestZstd: new(true)}, t.Context()); err != nil {
+		t.Fatal(err)
+	}
 	f.owner.RedactMode = "on"
 	if err := op.APIKeyUpdate(&f.owner, t.Context()); err != nil {
 		t.Fatal(err)

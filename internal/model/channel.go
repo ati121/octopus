@@ -145,6 +145,7 @@ type Channel struct {
 	CustomHeader    []CustomHeader        `json:"custom_header" gorm:"serializer:json"`
 	WSMode          ChannelWSMode         `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
 	RedactMode      ChannelRedactMode     `json:"redact_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
+	RequestZstd     bool                  `json:"request_zstd" gorm:"not null;default:false"`
 	ParamOverride   *string               `json:"param_override"`
 	// EndpointPath 覆盖出站协议默认的请求路径，例如把 System One 的默认
 	// /systemone 改成上游实际暴露的 /decisions。留空时沿用协议默认路径。
@@ -229,6 +230,7 @@ type ChannelUpdateRequest struct {
 	CustomHeader    *[]CustomHeader        `json:"custom_header,omitempty"`
 	WSMode          *ChannelWSMode         `json:"ws_mode,omitempty"`
 	RedactMode      *ChannelRedactMode     `json:"redact_mode,omitempty"`
+	RequestZstd     *bool                  `json:"request_zstd,omitempty"`
 	ChannelProxy    *string                `json:"-"`
 	ParamOverride   *string                `json:"param_override,omitempty"`
 	EndpointPath    *string                `json:"endpoint_path,omitempty"`

@@ -1065,10 +1065,14 @@ func TestHandlerDelegatesResponsesNativeToolsToAxonHub(t *testing.T) {
 func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
+	message := strings.Repeat("hello ", 6000)
 
 	var firstHits atomic.Int32
 	firstServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		firstHits.Add(1)
+		if r.Header.Get("Content-Encoding") != "zstd" {
+			t.Error("first channel should receive compressed JSON")
+		}
 		http.Error(w, `{"error":"upstream unavailable"}`, http.StatusServiceUnavailable)
 	}))
 	defer firstServer.Close()
@@ -1076,18 +1080,23 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 	var secondHits atomic.Int32
 	secondServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		secondHits.Add(1)
+		body, err := io.ReadAll(r.Body)
+		if err != nil || r.Header.Get("Content-Encoding") != "" || !json.Valid(body) || !bytes.Contains(body, []byte(message)) {
+			t.Errorf("fallback channel should receive uncompressed JSON: %v", err)
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"resp_1","object":"chat.completion","created":1,"model":"fallback-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`))
 	}))
 	defer secondServer.Close()
 
 	firstChannel := &model.Channel{
-		Name:     "relay-failover-first",
-		Type:     outbound.OutboundTypeOpenAIChat,
-		Enabled:  true,
-		BaseUrls: []model.BaseUrl{{URL: firstServer.URL + "/v1"}},
-		Model:    "fallback-model",
-		Keys:     []model.ChannelKey{{Enabled: true, ChannelKey: "first-key"}},
+		Name:        "relay-failover-first",
+		Type:        outbound.OutboundTypeOpenAIChat,
+		Enabled:     true,
+		RequestZstd: true,
+		BaseUrls:    []model.BaseUrl{{URL: firstServer.URL + "/v1"}},
+		Model:       "fallback-model",
+		Keys:        []model.ChannelKey{{Enabled: true, ChannelKey: "first-key"}},
 	}
 	if err := op.ChannelCreate(firstChannel, ctx); err != nil {
 		t.Fatalf("ChannelCreate first channel failed: %v", err)
@@ -1134,7 +1143,7 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"relay-failover-group","messages":[{"role":"user","content":"hello"}]}`))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"relay-failover-group","messages":[{"role":"user","content":"`+message+`"}]}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 
 	Handler(inbound.InboundTypeOpenAIChat, c)

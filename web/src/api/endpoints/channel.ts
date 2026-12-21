@@ -105,6 +105,7 @@ export type Channel = {
     custom_header: CustomHeader[];
     ws_mode: ChannelWSMode;
     redact_mode: ChannelRedactMode;
+    request_zstd: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -144,6 +145,7 @@ export type CreateChannelRequest = {
     custom_header?: CustomHeader[];
     ws_mode?: ChannelWSMode;
     redact_mode?: ChannelRedactMode;
+    request_zstd?: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -173,6 +175,7 @@ export type UpdateChannelRequest = {
     custom_header?: CustomHeader[];
     ws_mode?: ChannelWSMode;
     redact_mode?: ChannelRedactMode;
+    request_zstd?: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -222,6 +225,7 @@ export function useChannelList() {
                 custom_header: item.custom_header ?? [],
                 ws_mode: item.ws_mode ?? 'inherit',
                 redact_mode: item.redact_mode ?? 'inherit',
+                request_zstd: item.request_zstd ?? false,
                 model_list_path: item.model_list_path ?? '',
                 keys: item.keys ?? [],
                 model_types: item.model_types ?? {},

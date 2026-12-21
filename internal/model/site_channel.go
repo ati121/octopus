@@ -74,6 +74,7 @@ type SiteProjectedChannelSettings struct {
 	EffectiveGroup AutoGroupType      `json:"effective_auto_group"`
 	ParamOverride  string             `json:"param_override"`
 	RedactMode     ChannelRedactMode  `json:"redact_mode"`
+	RequestZstd    bool               `json:"request_zstd"`
 	GlobalOverride bool               `json:"global_override"`
 }
 
@@ -133,6 +134,7 @@ type SiteProjectedChannelSettingsUpdateRequest struct {
 	AutoGroup     AutoGroupType      `json:"auto_group"`
 	ParamOverride string             `json:"param_override"`
 	RedactMode    *ChannelRedactMode `json:"redact_mode,omitempty"`
+	RequestZstd   *bool              `json:"request_zstd,omitempty"`
 }
 
 type SiteManualModelAddRequest struct {

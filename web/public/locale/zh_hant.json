@@ -982,6 +982,8 @@
             "redactModeOn": "強制開啟脫敏",
             "redactModeOff": "略過脫敏（如本地模型）",
             "redactModeHint": "繼承時先看 API Key 設定，再看全域開關。供應源強制開啟或略過時優先順序最高。強制開啟但未啟用任何規則時，預設脫敏金鑰憑證。",
+            "requestZstd": "zstd 請求本文壓縮",
+            "requestZstdHint": "僅在上游支援 zstd 解壓縮時開啟。壓縮送往上游的 32 KiB 以上 HTTP JSON 請求，減少上傳流量。",
             "matchRegex": "同步過濾正規",
             "matchRegexPlaceholder": "例：^(gpt|claude)- ，留空同步全部",
             "matchRegexHint": "開啟自動同步或點擊重新整理時，只保留符合該正規的上游模型；自訂模型不受影響",
@@ -1006,7 +1008,7 @@
         },
         "advanced": {
             "title": "站點供應源進階設定",
-            "description": "為分組 {group} 下的每個投影供應源單獨設定隱私脫敏和參數覆蓋。自動分組請在「模型組」頁面右上角設定，自訂 Header 請在站點設定中設定。",
+            "description": "為分組 {group} 下的每個投影供應源單獨設定隱私脫敏、請求本文壓縮和參數覆蓋。自動分組請在「模型組」頁面右上角設定，自訂 Header 請在站點設定中設定。",
             "channelList": "投影供應源",
             "empty": "目前分組暫無投影供應源",
             "paramOverride": "參數覆蓋 JSON",

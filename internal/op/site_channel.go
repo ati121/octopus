@@ -243,6 +243,7 @@ func buildSiteChannelGroups(ctx context.Context, site model.Site, account model.
 			EffectiveGroup: EffectiveProjectedChannelAutoGroup(*channel),
 			ParamOverride:  paramOverride,
 			RedactMode:     channel.RedactMode.Normalize(),
+			RequestZstd:    channel.RequestZstd,
 			GlobalOverride: globalAutoGroup,
 		})
 		for _, key := range channel.Keys {
@@ -449,6 +450,9 @@ func UpdateSiteProjectedChannelSettings(siteID int, accountID int, req []model.S
 		}
 		if item.RedactMode != nil {
 			updates["redact_mode"] = item.RedactMode.Normalize()
+		}
+		if item.RequestZstd != nil {
+			updates["request_zstd"] = *item.RequestZstd
 		}
 		if paramOverride == "" {
 			updates["param_override"] = nil

@@ -73,6 +73,7 @@ export type SiteProjectedChannelSettings = {
     auto_group: AutoGroupType;
     effective_auto_group: AutoGroupType;
     redact_mode: ChannelRedactMode;
+    request_zstd: boolean;
     param_override: string;
     global_override: boolean;
 };
@@ -270,6 +271,7 @@ function normalizeProjectedChannel(channel: Partial<SiteProjectedChannelSettings
         auto_group: normalizeAutoGroup(channel?.auto_group),
         effective_auto_group: normalizeAutoGroup(channel?.effective_auto_group),
         redact_mode: channel?.redact_mode ?? 'inherit',
+        request_zstd: channel?.request_zstd ?? false,
         param_override: typeof channel?.param_override === 'string' ? channel.param_override : '',
         global_override: channel?.global_override === true,
     };
@@ -359,6 +361,7 @@ export type SiteModelDisableUpdateRequest = {
 
 export type SiteProjectedChannelSettingsUpdateRequest = {
     redact_mode?: ChannelRedactMode;
+    request_zstd?: boolean;
     channel_id: number;
     auto_group: AutoGroupType;
     param_override: string;

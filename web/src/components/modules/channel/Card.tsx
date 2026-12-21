@@ -59,11 +59,16 @@ export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; st
                                 </TooltipTrigger>
                                 <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                             </Tooltip>
-                            {channel.managed || channel.redact_mode === 'on' || channel.redact_mode === 'off' ? (
+                            {channel.managed || channel.request_zstd || channel.redact_mode === 'on' || channel.redact_mode === 'off' ? (
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
                                     {channel.managed ? (
                                         <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
                                             站点投影
+                                        </span>
+                                    ) : null}
+                                    {channel.request_zstd ? (
+                                        <span className="inline-flex rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-medium text-primary">
+                                            zstd
                                         </span>
                                     ) : null}
                                     {channel.redact_mode === 'on' ? (

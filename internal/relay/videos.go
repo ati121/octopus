@@ -78,6 +78,9 @@ func (route videoRoute) applyEndpointPath(wire *httpclient.Request, id string) {
 }
 
 func (route videoRoute) send(ctx context.Context, wire *httpclient.Request) (*http.Response, error) {
+	if route.channel.RequestZstd && len(route.headers.Values("Content-Encoding")) == 0 {
+		wire = zstdRequest(wire)
+	}
 	req, err := axon.HTTPRequest(ctx, wire)
 	if err != nil {
 		return nil, errors.New("invalid video upstream request")

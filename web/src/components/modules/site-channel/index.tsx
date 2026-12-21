@@ -6,6 +6,7 @@ import { useVirtualizer } from '@tanstack/react-virtual';
 import { useTranslations } from 'next-intl';
 import type { ChannelRedactMode } from '@/api/endpoints/channel';
 import { RedactModeSelect } from '@/components/modules/channel/RedactModeSelect';
+import { RequestZstdSwitch } from '@/components/modules/channel/RequestZstdSwitch';
 import { motion } from 'motion/react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -1383,7 +1384,7 @@ function SiteAccountPanel({
     const [editingProjectedGroup, setEditingProjectedGroup] = useState<SiteChannelGroup | null>(null);
     const [editingAdvancedGroup, setEditingAdvancedGroup] = useState<SiteChannelGroup | null>(null);
     const [selectedAdvancedChannelId, setSelectedAdvancedChannelId] = useState<number | null>(null);
-    type AdvancedFields = { param_override: string; redact_mode: ChannelRedactMode };
+    type AdvancedFields = { param_override: string; redact_mode: ChannelRedactMode; request_zstd: boolean };
     const [advancedForm, setAdvancedForm] = useState<Record<number, AdvancedFields>>({});
     const [addingManualGroup, setAddingManualGroup] = useState<SiteChannelGroup | null>(null);
     const [manualModelsInput, setManualModelsInput] = useState('');
@@ -1717,6 +1718,7 @@ function SiteAccountPanel({
             form[channel.channel_id] = {
                 param_override: channel.param_override ?? '',
                 redact_mode: channel.redact_mode,
+                request_zstd: channel.request_zstd,
             };
         });
         setEditingAdvancedGroup(group);
@@ -1824,6 +1826,7 @@ function SiteAccountPanel({
             channel_id: channel.channel_id,
             auto_group: channel.auto_group,
             redact_mode: advancedForm[channel.channel_id]?.redact_mode,
+            request_zstd: advancedForm[channel.channel_id]?.request_zstd,
             param_override: advancedForm[channel.channel_id]?.param_override?.trim() ?? '',
         }));
         advancedMutation.mutate(payload, {
@@ -2618,6 +2621,10 @@ function SiteAccountPanel({
                                             <RedactModeSelect
                                                 value={form.redact_mode}
                                                 onChange={(redact_mode) => updateAdvancedFields(channel.channel_id, { redact_mode })}
+                                            />
+                                            <RequestZstdSwitch
+                                                checked={form.request_zstd}
+                                                onChange={(request_zstd) => updateAdvancedFields(channel.channel_id, { request_zstd })}
                                             />
                                             <label className="grid gap-2 text-sm">
                                                 <span className="font-medium">{t('siteChannel.advanced.paramOverride')}</span>

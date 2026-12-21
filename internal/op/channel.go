@@ -361,6 +361,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		selectFields = append(selectFields, "redact_mode")
 		updates.RedactMode = req.RedactMode.Normalize()
 	}
+	if req.RequestZstd != nil {
+		selectFields = append(selectFields, "request_zstd")
+		updates.RequestZstd = *req.RequestZstd
+	}
 	if req.ParamOverride != nil {
 		selectFields = append(selectFields, "param_override")
 		updates.ParamOverride = req.ParamOverride

@@ -13,6 +13,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/common/Toast';
 import { useTranslations } from 'next-intl';
 import { RedactModeSelect } from './RedactModeSelect';
+import { RequestZstdSwitch } from './RequestZstdSwitch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X, Plus } from 'lucide-react';
 import { CHANNEL_TYPE_OPTIONS, ModelBadge } from './ModelBadge';
@@ -33,6 +34,7 @@ export interface ChannelFormData {
     custom_header: Channel['custom_header'];
     ws_mode: ChannelWSMode;
     redact_mode: ChannelRedactMode;
+    request_zstd: boolean;
     proxy_mode: Channel['proxy_mode'];
     proxy_config_id: number | null;
     proxy_url: string;
@@ -563,6 +565,10 @@ export function ChannelForm({
                         {t('advanced')}
                     </AccordionTrigger>
                     <AccordionContent className="pt-4 px-4 pb-4 space-y-4 border-t">
+                        <RequestZstdSwitch
+                            checked={formData.request_zstd}
+                            onChange={(request_zstd) => onFormDataChange({ ...formData, request_zstd })}
+                        />
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {usesResponseType ? (
                                 <div className="space-y-2">

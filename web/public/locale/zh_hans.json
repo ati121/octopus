@@ -982,6 +982,8 @@
             "redactModeOn": "强制开启脱敏",
             "redactModeOff": "跳过脱敏（如本地模型）",
             "redactModeHint": "继承时先看 API Key 设置，再看全局开关。渠道强制开启或跳过时优先级最高。强制开启但没有启用任何规则时，默认脱敏密钥凭证。",
+            "requestZstd": "zstd 请求体压缩",
+            "requestZstdHint": "仅在上游支持 zstd 解压时开启。压缩发往上游的 32 KiB 及以上 HTTP JSON 请求，减少上传流量。",
             "matchRegex": "同步过滤正则",
             "matchRegexPlaceholder": "例：^(gpt|claude)- ，留空同步全部",
             "matchRegexHint": "开启自动同步或点击刷新时，只保留匹配该正则的上游模型；自定义模型不受影响",
@@ -1006,7 +1008,7 @@
         },
         "advanced": {
             "title": "站点渠道高级设置",
-            "description": "为分组 {group} 下的每个投影渠道单独设置隐私脱敏和参数覆盖。自动分组请在「模型组」页面右上角配置，自定义 Header 请在站点设置中配置。",
+            "description": "为分组 {group} 下的每个投影渠道单独设置隐私脱敏、请求体压缩和参数覆盖。自动分组请在「模型组」页面右上角配置，自定义 Header 请在站点设置中配置。",
             "channelList": "投影渠道",
             "empty": "当前分组暂无投影渠道",
             "paramOverride": "参数覆盖 JSON",
