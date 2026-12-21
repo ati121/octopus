@@ -23,6 +23,27 @@ type ChannelAttempt struct {
 	Duration     int           `json:"duration"`
 	Sticky       bool          `json:"sticky,omitempty"`
 	Msg          string        `json:"msg,omitempty"`
+	HTTP         *UpstreamHTTP `json:"http,omitempty"`
+}
+
+// UpstreamHTTP is an immutable snapshot of an attempt's final HTTP exchange.
+// Absent phases are distinct from sub-millisecond phases. No addresses,
+// request headers, URLs or payloads are retained here.
+type UpstreamHTTP struct {
+	Protocol          string `json:"protocol,omitempty"`
+	Reused            *bool  `json:"reused,omitempty"`
+	IdleMs            int64  `json:"idle_ms,omitempty"`
+	TLSResumed        bool   `json:"tls_resumed,omitempty"`
+	AcquireMs         *int64 `json:"acquire_ms,omitempty"` // Includes DNS, dialing and TLS.
+	DNSMs             *int64 `json:"dns_ms,omitempty"`
+	TCPMs             *int64 `json:"tcp_ms,omitempty"`
+	TLSMs             *int64 `json:"tls_ms,omitempty"`
+	WriteMs           *int64 `json:"write_ms,omitempty"`          // GotConn to WroteRequest, local only.
+	RelayToWriteMs    *int64 `json:"relay_to_write_ms,omitempty"` // Relay log start to WroteRequest, including earlier attempts.
+	WaitMs            *int64 `json:"wait_ms,omitempty"`           // WroteRequest to GotFirstResponseByte.
+	FirstFlushMs      *int64 `json:"first_flush_ms,omitempty"`    // Cumulative from attempt start.
+	RequestBytes      int64  `json:"request_bytes,omitempty"`
+	ZstdOriginalBytes int64  `json:"zstd_original_bytes,omitempty"`
 }
 
 // RelayLogWSMode 表示本次上游 WebSocket 的会话/恢复模式。

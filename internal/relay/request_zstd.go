@@ -58,8 +58,18 @@ func zstdRequest(req *httpclient.Request) *httpclient.Request {
 
 type zstdHTTPExecutor struct{ pipeline.Executor }
 
+type zstdOriginalSize struct{}
+
+func prepareZstd(ctx context.Context, req *httpclient.Request) (context.Context, *httpclient.Request) {
+	wire := zstdRequest(req)
+	if wire != req {
+		ctx = context.WithValue(ctx, zstdOriginalSize{}, int64(len(req.Body)))
+	}
+	return ctx, wire
+}
+
 func (e zstdHTTPExecutor) Do(ctx context.Context, req *httpclient.Request) (*httpclient.Response, error) {
-	resp, err := e.Executor.Do(ctx, zstdRequest(req))
+	resp, err := e.Executor.Do(prepareZstd(ctx, req))
 	if resp != nil {
 		resp.Request = req
 	}
@@ -67,5 +77,5 @@ func (e zstdHTTPExecutor) Do(ctx context.Context, req *httpclient.Request) (*htt
 }
 
 func (e zstdHTTPExecutor) DoStream(ctx context.Context, req *httpclient.Request) (streams.Stream[*httpclient.StreamEvent], error) {
-	return e.Executor.DoStream(ctx, zstdRequest(req))
+	return e.Executor.DoStream(prepareZstd(ctx, req))
 }

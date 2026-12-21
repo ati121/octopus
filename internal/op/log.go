@@ -675,6 +675,17 @@ func relayLogLightCopy(entry model.RelayLog) model.RelayLog {
 	entry.RequestPreview = ""
 	entry.RequestPreviewGap = 0
 	entry.ResponseContent = ""
+	// Per-attempt timing is fetched on demand by the detail dialog. Never
+	// clear it in the shared slice held by the in-memory log.
+	for i, attempt := range entry.Attempts {
+		if attempt.HTTP != nil {
+			entry.Attempts = slices.Clone(entry.Attempts)
+			for j := i; j < len(entry.Attempts); j++ {
+				entry.Attempts[j].HTTP = nil
+			}
+			break
+		}
+	}
 	if entry.Redaction != nil {
 		summary := *entry.Redaction
 		summary.Hits = nil

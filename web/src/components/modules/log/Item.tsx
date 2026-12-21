@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
 import { durationPairText, formatDurationCompact, formatOutputSpeed, liveLogElapsedMs, videoDurationText } from '@/lib/log-duration';
 import { LogContent } from './LogContent';
+import { UpstreamHTTPDetails } from './UpstreamHTTPDetails';
 import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
 import { ClientAgentIcon, getClientAgentLabel } from './ClientAgentIcon';
@@ -889,13 +890,13 @@ function LogDetailDialog({
                                             {hasAttempts ? (
                                                 <div className="flex flex-col gap-2">
                                                     {(() => {
-                                                        const attemptsArr = log.attempts!;
+                                                        const attemptsArr = detailLog?.attempts?.length ? detailLog.attempts : log.attempts!;
                                                         const merged: Array<MergedAttempt & { originalIndex: number }> = [];
                                                         for (let i = 0; i < attemptsArr.length; i++) {
                                                             const a = attemptsArr[i];
                                                             const last = merged[merged.length - 1];
                                                             if (
-                                                                last
+                                                                last && !last.http && !a.http
                                                                 && last.channel_id === a.channel_id
                                                                 && last.channel_key_id === a.channel_key_id
                                                                 && last.model_name === a.model_name
@@ -970,6 +971,7 @@ function LogDetailDialog({
                                                                             ) : null}
                                                                         </div>
                                                                     </div>
+                                                                    {attempt.http ? <UpstreamHTTPDetails info={attempt.http} /> : null}
                                                                     {sanitizedMsg ? (
                                                                         <div className={cn('pl-2 border-l-2 text-[11px] leading-relaxed whitespace-pre-wrap wrap-break-word', statusMeta.messageClassName)}>
                                                                             {sanitizedMsg}
@@ -1087,7 +1089,7 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
     const attemptTargets = siteTargets?.attempt_targets ?? [];
     const legacyErrorTarget = siteTargets?.legacy_error_target ?? null;
     const showDiagnosticPanel = hasError || isClientCanceled || hasAttempts;
-    const diagnosticTitle = isClientCanceled ? cancellationMessage : hasAttempts ? t('retryDetails') : t('errorInfo');
+    const diagnosticTitle = isClientCanceled ? cancellationMessage : hasAttempts ? t('attemptDetails') : t('errorInfo');
     const diagnosticIcon = isClientCanceled ? CircleOff : hasAttempts ? RotateCw : AlertCircle;
     const DiagnosticIcon = diagnosticIcon;
     const liveElapsedMs = useLiveProcessingMs(log);

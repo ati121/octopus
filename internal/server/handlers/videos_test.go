@@ -391,6 +391,13 @@ func TestVideoRequestZstd(t *testing.T) {
 	if calls.Load() != 1 {
 		t.Fatal("expected a single video submission")
 	}
+	logs, err := op.RelayLogList(t.Context(), nil, nil, nil, 1, 1)
+	if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
+		t.Fatalf("expected a single logged submission: %v", err)
+	}
+	if trace := logs[0].Attempts[0].HTTP; trace == nil || trace.ZstdOriginalBytes < int64(len(prompt)) || trace.RequestBytes <= 0 || trace.WaitMs == nil {
+		t.Fatalf("missing HTTP submission data: %+v", trace)
+	}
 }
 
 func TestVideoMultipartRedaction(t *testing.T) {

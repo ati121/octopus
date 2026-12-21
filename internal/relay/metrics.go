@@ -335,6 +335,7 @@ func (m *RelayMetrics) recordRequest(ctx context.Context, success bool, err erro
 			"attempts", len(attempts),
 			"ws", m.UsedWS,
 		}
+		fields = appendHTTPLogFields(fields, attempts)
 		if success {
 			log.Infow("relay.complete", fields...)
 		} else {
@@ -343,6 +344,22 @@ func (m *RelayMetrics) recordRequest(ctx context.Context, success bool, err erro
 	}
 
 	return m.buildLog(ctx, success, err, duration, attempts, logChannelID, logChannelName)
+}
+
+// Keep the console summary tied to the final real attempt. Other attempts
+// remain individually available in the log detail.
+func appendHTTPLogFields(fields []any, attempts []model.ChannelAttempt) []any {
+	for i := len(attempts) - 1; i >= 0; i-- {
+		a := attempts[i]
+		if a.Status == model.AttemptSkipped || a.Status == model.AttemptCircuitBreak {
+			continue
+		}
+		if a.HTTP != nil {
+			return append(fields, "upstream_http", a.HTTP)
+		}
+		break
+	}
+	return fields
 }
 
 // enrichChannelAttemptProtocols fills the protocol from the outbound type the

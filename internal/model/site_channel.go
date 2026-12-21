@@ -67,15 +67,16 @@ type SiteSourceKey struct {
 }
 
 type SiteProjectedChannelSettings struct {
-	ChannelID      int                `json:"channel_id"`
-	ChannelName    string             `json:"channel_name"`
-	RouteType      SiteModelRouteType `json:"route_type"`
-	AutoGroup      AutoGroupType      `json:"auto_group"`
-	EffectiveGroup AutoGroupType      `json:"effective_auto_group"`
-	ParamOverride  string             `json:"param_override"`
-	RedactMode     ChannelRedactMode  `json:"redact_mode"`
-	RequestZstd    bool               `json:"request_zstd"`
-	GlobalOverride bool               `json:"global_override"`
+	ChannelID         int                `json:"channel_id"`
+	ChannelName       string             `json:"channel_name"`
+	RouteType         SiteModelRouteType `json:"route_type"`
+	AutoGroup         AutoGroupType      `json:"auto_group"`
+	EffectiveGroup    AutoGroupType      `json:"effective_auto_group"`
+	ParamOverride     string             `json:"param_override"`
+	RedactMode        ChannelRedactMode  `json:"redact_mode"`
+	RequestZstd       bool               `json:"request_zstd"`
+	UpstreamKeepAlive bool               `json:"upstream_keep_alive"`
+	GlobalOverride    bool               `json:"global_override"`
 }
 
 type SiteProjectedKey struct {
@@ -130,11 +131,12 @@ type SiteModelDisableUpdateRequest struct {
 }
 
 type SiteProjectedChannelSettingsUpdateRequest struct {
-	ChannelID     int                `json:"channel_id" binding:"required"`
-	AutoGroup     AutoGroupType      `json:"auto_group"`
-	ParamOverride string             `json:"param_override"`
-	RedactMode    *ChannelRedactMode `json:"redact_mode,omitempty"`
-	RequestZstd   *bool              `json:"request_zstd,omitempty"`
+	ChannelID         int                `json:"channel_id" binding:"required"`
+	AutoGroup         AutoGroupType      `json:"auto_group"`
+	ParamOverride     string             `json:"param_override"`
+	RedactMode        *ChannelRedactMode `json:"redact_mode,omitempty"`
+	RequestZstd       *bool              `json:"request_zstd,omitempty"`
+	UpstreamKeepAlive *bool              `json:"upstream_keep_alive,omitempty"`
 }
 
 type SiteManualModelAddRequest struct {

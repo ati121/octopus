@@ -236,15 +236,16 @@ func buildSiteChannelGroups(ctx context.Context, site model.Site, account model.
 		}
 		globalAutoGroup := ProjectedChannelGlobalAutoGroupEnabled()
 		group.ProjectedChannels = append(group.ProjectedChannels, model.SiteProjectedChannelSettings{
-			ChannelID:      channel.ID,
-			ChannelName:    channel.Name,
-			RouteType:      routeType,
-			AutoGroup:      channel.AutoGroup,
-			EffectiveGroup: EffectiveProjectedChannelAutoGroup(*channel),
-			ParamOverride:  paramOverride,
-			RedactMode:     channel.RedactMode.Normalize(),
-			RequestZstd:    channel.RequestZstd,
-			GlobalOverride: globalAutoGroup,
+			ChannelID:         channel.ID,
+			ChannelName:       channel.Name,
+			RouteType:         routeType,
+			AutoGroup:         channel.AutoGroup,
+			EffectiveGroup:    EffectiveProjectedChannelAutoGroup(*channel),
+			ParamOverride:     paramOverride,
+			RedactMode:        channel.RedactMode.Normalize(),
+			RequestZstd:       channel.RequestZstd,
+			UpstreamKeepAlive: channel.UpstreamKeepAlive,
+			GlobalOverride:    globalAutoGroup,
 		})
 		for _, key := range channel.Keys {
 			group.ProjectedKeys = append(group.ProjectedKeys, model.SiteProjectedKey{
@@ -453,6 +454,9 @@ func UpdateSiteProjectedChannelSettings(siteID int, accountID int, req []model.S
 		}
 		if item.RequestZstd != nil {
 			updates["request_zstd"] = *item.RequestZstd
+		}
+		if item.UpstreamKeepAlive != nil {
+			updates["upstream_keep_alive"] = *item.UpstreamKeepAlive
 		}
 		if paramOverride == "" {
 			updates["param_override"] = nil

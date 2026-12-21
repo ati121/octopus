@@ -121,6 +121,7 @@ func (r *relayRequest) requestContext() context.Context {
 type relayAttempt struct {
 	*relayRequest // 嵌入请求级上下文
 
+	span                  *balancer.AttemptSpan
 	outAdapter            model.Outbound
 	channel               *dbmodel.Channel
 	usedKey               dbmodel.ChannelKey

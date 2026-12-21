@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/bestruirui/octopus/internal/helper"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/redact"
@@ -74,23 +75,33 @@ func TestHandlerRequestZstd(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer decoder.Close()
-	encodings := make(chan string, 1)
+	type requestStats struct {
+		encoding      string
+		before, after int64
+	}
+	requests := make(chan requestStats, 1)
+	probes := make(chan struct{}, 2)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead {
+			probes <- struct{}{}
+			w.WriteHeader(204)
+			return
+		}
 		body, err := io.ReadAll(r.Body)
 		if err != nil || int64(len(body)) != r.ContentLength {
 			t.Errorf("read %d of %d bytes: %v", len(body), r.ContentLength, err)
 		}
 		encoding := r.Header.Get("Content-Encoding")
-		select {
-		case encodings <- encoding:
-		default:
-			t.Error("received duplicate request")
-		}
 		if encoding == "zstd" {
 			body, err = decoder.DecodeAll(body, nil)
 			if err != nil {
 				t.Error(err)
 			}
+		}
+		select {
+		case requests <- requestStats{encoding, int64(len(body)), r.ContentLength}:
+		default:
+			t.Error("received duplicate request")
 		}
 		payload := gjson.ParseBytes(body)
 		if payload.Get("model").String() != "upstream" || payload.Get("max_output_tokens").Int() != 23 ||
@@ -108,6 +119,7 @@ func TestHandlerRequestZstd(t *testing.T) {
 	}))
 	defer server.Close()
 	ch := setupResponsesReasoningRoute(t, server.URL)
+	defer helper.WarmUpstreams(t.Context(), nil)
 	if err := op.SettingSetString(model.SettingKeyRedactWords, `["private-term"]`); err != nil {
 		t.Fatal(err)
 	}
@@ -123,11 +135,25 @@ func TestHandlerRequestZstd(t *testing.T) {
 		{"turn off", new(false), false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := op.ChannelUpdate(&model.ChannelUpdateRequest{
-				ID: ch.ID, RequestZstd: tc.enabled, RedactMode: new(model.ChannelRedactModeOn), ParamOverride: new(`{"max_output_tokens":23}`),
+			updated, err := op.ChannelUpdate(&model.ChannelUpdateRequest{
+				ID: ch.ID, RequestZstd: tc.enabled, UpstreamKeepAlive: tc.enabled, RedactMode: new(model.ChannelRedactModeOn), ParamOverride: new(`{"max_output_tokens":23}`),
 			}, t.Context())
 			if err != nil {
 				t.Fatal(err)
+			}
+			if updated.UpstreamKeepAlive != (tc.encoding == "zstd") {
+				t.Fatal("keep-alive setting was not preserved")
+			}
+			if tc.enabled != nil && *tc.enabled {
+				client, err := helper.ChannelHTTPClientWithContext(t.Context(), updated)
+				if err != nil {
+					t.Fatal(err)
+				}
+				client.CloseIdleConnections()
+				helper.WarmUpstreams(t.Context(), []model.Channel{*updated})
+				if len(probes) != 1 {
+					t.Fatal("expected a single prewarmed connection")
+				}
 			}
 			body := `{"model":"alias","input":"private-term ` + strings.Repeat("message ", 8192) + `","stream":` + strconv.FormatBool(tc.stream) + `}`
 			rec := httptest.NewRecorder()
@@ -135,11 +161,26 @@ func TestHandlerRequestZstd(t *testing.T) {
 			c.Request = httptest.NewRequest(http.MethodPost, "/v1/responses", strings.NewReader(body))
 			c.Request.Header.Set("Content-Type", "application/json")
 			Handler(inbound.InboundTypeOpenAIResponse, c)
-			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok"`) || rec.Header().Get("Content-Encoding") != "" || len(encodings) != 1 {
+			if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"ok"`) || rec.Header().Get("Content-Encoding") != "" || len(requests) != 1 {
 				t.Fatalf("unexpected response: %d %s", rec.Code, rec.Body)
 			}
-			if encoding := <-encodings; encoding != tc.encoding {
-				t.Fatalf("Content-Encoding = %q, want %q", encoding, tc.encoding)
+			wire := <-requests
+			if wire.encoding != tc.encoding {
+				t.Fatalf("Content-Encoding = %q, want %q", wire.encoding, tc.encoding)
+			}
+			logs, err := op.RelayLogList(t.Context(), nil, nil, nil, 1, 1)
+			if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
+				t.Fatalf("expected one logged attempt: %v", err)
+			}
+			trace := logs[0].Attempts[0].HTTP
+			if trace == nil || trace.Protocol != "HTTP/1.1" || trace.AcquireMs == nil || trace.Reused == nil || trace.WriteMs == nil || trace.WaitMs == nil || (trace.FirstFlushMs != nil) != tc.stream {
+				t.Fatalf("missing or unexpected HTTP phases: %+v", trace)
+			}
+			if trace.RelayToWriteMs == nil || *trace.RelayToWriteMs < *trace.AcquireMs+*trace.WriteMs || *trace.RelayToWriteMs > int64(logs[0].UseTime) {
+				t.Fatalf("invalid time from relay start to local write completion: %+v", trace)
+			}
+			if trace.RequestBytes != wire.after || tc.encoding == "zstd" && (trace.ZstdOriginalBytes != wire.before || !*trace.Reused || trace.TCPMs != nil) || tc.encoding == "" && trace.ZstdOriginalBytes != 0 {
+				t.Fatalf("trace %+v does not match upstream %+v", trace, wire)
 			}
 		})
 	}

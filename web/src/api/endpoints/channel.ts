@@ -106,6 +106,7 @@ export type Channel = {
     ws_mode: ChannelWSMode;
     redact_mode: ChannelRedactMode;
     request_zstd: boolean;
+    upstream_keep_alive: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -146,6 +147,7 @@ export type CreateChannelRequest = {
     ws_mode?: ChannelWSMode;
     redact_mode?: ChannelRedactMode;
     request_zstd?: boolean;
+    upstream_keep_alive?: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -176,6 +178,7 @@ export type UpdateChannelRequest = {
     ws_mode?: ChannelWSMode;
     redact_mode?: ChannelRedactMode;
     request_zstd?: boolean;
+    upstream_keep_alive?: boolean;
     param_override?: string | null;
     endpoint_path?: string;
     model_list_path?: string;
@@ -226,6 +229,7 @@ export function useChannelList() {
                 ws_mode: item.ws_mode ?? 'inherit',
                 redact_mode: item.redact_mode ?? 'inherit',
                 request_zstd: item.request_zstd ?? false,
+                upstream_keep_alive: item.upstream_keep_alive === true,
                 model_list_path: item.model_list_path ?? '',
                 keys: item.keys ?? [],
                 model_types: item.model_types ?? {},

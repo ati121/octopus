@@ -1157,6 +1157,17 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 	if secondHits.Load() != 1 {
 		t.Fatalf("expected second channel to be attempted once after fallback, got %d", secondHits.Load())
 	}
+	logs, err := op.RelayLogList(ctx, nil, nil, nil, 1, 1)
+	if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 2 {
+		t.Fatalf("expected both HTTP attempts: %v", err)
+	}
+	first, second := logs[0].Attempts[0].HTTP, logs[0].Attempts[1].HTTP
+	if first == nil || second == nil || first.ZstdOriginalBytes == 0 || second.ZstdOriginalBytes != 0 || second.RequestBytes <= first.RequestBytes {
+		t.Fatalf("incorrect failover trace: first=%+v second=%+v", first, second)
+	}
+	if second.RelayToWriteMs == nil || *second.RelayToWriteMs < int64(logs[0].Attempts[0].Duration) {
+		t.Fatal("relay-to-write time must include the earlier failed attempt")
+	}
 	if !strings.Contains(recorder.Body.String(), `"content":"ok"`) {
 		t.Fatalf("expected fallback response body to be returned, got %s", recorder.Body.String())
 	}

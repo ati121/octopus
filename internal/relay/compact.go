@@ -216,10 +216,11 @@ func supportsResponsesCompact(channelType outbound.OutboundType) bool {
 }
 
 func forwardResponsesCompact(c *gin.Context, metrics *RelayMetrics, iter *balancer.Iterator, channel *dbmodel.Channel, usedKey dbmodel.ChannelKey, request *transformerModel.InternalLLMRequest, apiKeyRedactMode string) (int, time.Duration, error) {
-	span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
+	span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name, metrics.StartTime)
 	view := *request
 	view.Model = iter.Item().ModelName
 	attempt := &relayAttempt{relayRequest: &relayRequest{c: c, inAdapter: &axon.Inbound{Transformer: axonResponses.NewCompactInboundTransformer()}, internalRequest: &view, metrics: metrics, apiKeyRedactMode: apiKeyRedactMode}, channel: channel, usedKey: usedKey, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
+	attempt.span = span
 	status, err := attempt.pipelineHTTP(c.Request.Context())
 	if err != nil && isClientCancellation(c.Request.Context(), err) {
 		span.End(dbmodel.AttemptCanceled, statusClientClosedRequest, clientCanceledMessage)

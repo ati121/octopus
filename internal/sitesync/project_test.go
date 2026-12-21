@@ -153,7 +153,7 @@ func TestProjectedChannelAdvancedSettingsSurviveSync(t *testing.T) {
 	save := func(items ...model.SiteProjectedChannelSettingsUpdateRequest) error {
 		return op.UpdateSiteProjectedChannelSettings(site.ID, account.ID, items, ctx)
 	}
-	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &on, RequestZstd: new(true)}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &off}); err != nil {
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &on, RequestZstd: new(true), UpstreamKeepAlive: new(true)}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &off}); err != nil {
 		t.Fatal(err)
 	}
 	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RedactMode: &off}, model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: b, RedactMode: &invalid}); err == nil {
@@ -173,6 +173,9 @@ func TestProjectedChannelAdvancedSettingsSurviveSync(t *testing.T) {
 	for _, g := range view.Groups {
 		for _, ch := range g.ProjectedChannels {
 			modes[ch.ChannelID] = ch.RedactMode
+			if ch.UpstreamKeepAlive != (ch.ChannelID == a) {
+				t.Errorf("channel %d: upstream_keep_alive = %v after sync", ch.ChannelID, ch.UpstreamKeepAlive)
+			}
 			if ch.RequestZstd != (ch.ChannelID == a) {
 				t.Errorf("channel %d: request_zstd = %v after sync", ch.ChannelID, ch.RequestZstd)
 			}
@@ -181,11 +184,11 @@ func TestProjectedChannelAdvancedSettingsSurviveSync(t *testing.T) {
 	if modes[a] != on || modes[b] != off {
 		t.Fatalf("settings after sync: %v", modes)
 	}
-	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RequestZstd: new(false)}); err != nil {
+	if err := save(model.SiteProjectedChannelSettingsUpdateRequest{ChannelID: a, RequestZstd: new(false), UpstreamKeepAlive: new(false)}); err != nil {
 		t.Fatal(err)
 	}
-	if ch, err := op.ChannelGet(a, ctx); err != nil || ch.RequestZstd {
-		t.Fatalf("could not disable request compression: %v", err)
+	if ch, err := op.ChannelGet(a, ctx); err != nil || ch.RequestZstd || ch.UpstreamKeepAlive {
+		t.Fatalf("could not disable request compression and keep-alive: %v", err)
 	}
 }
 

@@ -793,7 +793,22 @@
             "noResponseContent": "(No response content)",
             "firstTokenTime": "First Token Time",
             "tokens": "tokens",
-            "retryDetails": "Retry Details",
+            "attemptDetails": "Upstream connections and attempts",
+            "http": {
+                "connection": "Upstream",
+                "fresh": "New connection",
+                "reused": "Reused connection",
+                "idle": "Previously idle for",
+                "resumed": "TLS session resumed",
+                "acquire": "Acquire connection",
+                "handshake": "Connection setup",
+                "write": "Local request write",
+                "relayToWrite": "Relay start to local write completion",
+                "wait": "Write to first response byte",
+                "firstFlush": "Attempt start to first stream output",
+                "body": "Outbound request body",
+                "saved": "{percent}% smaller"
+            },
             "attempts": "attempts",
             "processing": "Responding",
             "video": {
@@ -875,6 +890,7 @@
         "card": {
             "requestCount": "Requests",
             "redactOn": "Redact On",
+            "keepAlive": "Keep-alive",
             "redactOff": "Redact Off",
             "toast": {
                 "enabled": "Channel enabled",
@@ -984,6 +1000,8 @@
             "redactModeHint": "Inherit uses the API key setting, then the global switch. Forcing redaction on or off here overrides both. Forcing it on with no active rules protects secrets by default.",
             "requestZstd": "zstd request compression",
             "requestZstdHint": "Enable only if the upstream supports zstd decompression. Compresses HTTP JSON request bodies of 32 KiB or more to reduce uploads.",
+            "upstreamKeepAlive": "Keep upstream connection alive",
+            "upstreamKeepAliveHint": "Send HEAD / about every 45–60 seconds while idle to reduce connection setup time. No channel keys are sent and no model is called.",
             "matchRegex": "Sync Filter Regex",
             "matchRegexPlaceholder": "e.g. ^(gpt|claude)- , empty syncs everything",
             "matchRegexHint": "On auto sync or manual refresh, only upstream models matching this regex are kept; custom models are unaffected",
@@ -1008,7 +1026,7 @@
         },
         "advanced": {
             "title": "Site Channel Advanced Settings",
-            "description": "Set privacy redaction, request compression and parameter overrides for each projected channel in {group}. Configure auto grouping on the Model Groups page and custom headers in Site Settings.",
+            "description": "Set privacy redaction, request compression, connection keep-alive and parameter overrides for each projected channel in {group}. Configure auto grouping on the Model Groups page and custom headers in Site Settings.",
             "channelList": "Projected channels",
             "empty": "No projected channels in this group",
             "paramOverride": "Parameter override JSON",

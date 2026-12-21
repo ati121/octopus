@@ -159,10 +159,10 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 			requestModel, group.Mode, channel.Name, item.ModelName,
 			iter.Index()+1, iter.Len(), iter.IsSticky())
 
-		span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name)
+		span := iter.StartAttempt(channel.ID, usedKey.ID, channel.Name, metrics.StartTime)
 
 		// 尝试一次转发
-		statusCode, written, usage, upstreamCT, redaction, fwdErr := imagesAttempt(ctx, c, imageIn, native, channel, usedKey.ChannelKey, item.ModelName, apiKeyRedactMode)
+		statusCode, written, usage, upstreamCT, redaction, fwdErr := imagesAttempt(ctx, c, imageIn, native, channel, usedKey.ChannelKey, item.ModelName, apiKeyRedactMode, span)
 		metrics.Redaction = redaction
 
 		// 脱敏策略拦截或引擎 fail-closed：不重试、不切换其他渠道、不计入渠道故障。
@@ -366,6 +366,7 @@ func (m *imagesRelayMetrics) SaveWithChannelStats(ctx context.Context, success b
 			"output_token", m.Stats.OutputToken,
 			"attempts", len(attempts),
 		}
+		fields = appendHTTPLogFields(fields, attempts)
 		if success {
 			log.Infow("relay.images.complete", fields...)
 		} else {
@@ -491,6 +492,7 @@ func imagesAttempt(
 	channelKey string,
 	actualModel string,
 	apiKeyRedactMode string,
+	span *balancer.AttemptSpan,
 ) (statusCode int, written bool, usage *imagesUsage, upstreamCT string, redaction *model.RelayLogRedaction, err error) {
 	request := *native
 	request.Model = actualModel
@@ -499,6 +501,7 @@ func imagesAttempt(
 	attempt := &relayAttempt{relayRequest: &relayRequest{
 		c: c, inAdapter: &axon.Inbound{Transformer: in}, internalRequest: &transformerModel.InternalLLMRequest{Request: request}, metrics: metrics, apiKeyRedactMode: apiKeyRedactMode,
 	}, channel: channel, usedKey: model.ChannelKey{ChannelKey: channelKey}, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
+	attempt.span = span
 	statusCode, err = attempt.pipelineHTTP(ctx)
 	upstreamCT = c.Writer.Header().Get("Content-Type")
 	if metrics.InternalResponse != nil && metrics.InternalResponse.Usage != nil {

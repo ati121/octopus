@@ -9,6 +9,17 @@ import (
 	"github.com/bestruirui/octopus/internal/utils/log"
 )
 
+func ChannelKeepAliveTask() {
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Second)
+	defer cancel()
+	channels, err := op.ChannelList(ctx)
+	if err != nil {
+		log.Warnf("cannot list channels for keep-alive: %v", err)
+		return
+	}
+	helper.WarmUpstreams(ctx, channels)
+}
+
 func ChannelBaseUrlDelayTask() {
 	log.Debugf("channel base url delay task started")
 	startTime := time.Now()

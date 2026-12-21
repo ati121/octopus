@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/helper"
@@ -32,6 +34,7 @@ import (
 var videoTaskID = regexp.MustCompile(`^[a-zA-Z0-9_~-][a-zA-Z0-9_.:~-]{0,511}$`)
 
 type videoRoute struct {
+	span        *balancer.AttemptSpan // Only the initial submission has a relay log.
 	channel     *model.Channel
 	key         model.ChannelKey
 	base, model string
@@ -77,9 +80,20 @@ func (route videoRoute) applyEndpointPath(wire *httpclient.Request, id string) {
 	}
 }
 
+// Video downloads may be active long after the response headers arrive.
+type videoUpstreamBody struct {
+	io.ReadCloser
+	finish func()
+}
+
+func (b *videoUpstreamBody) Close() error {
+	defer b.finish()
+	return b.ReadCloser.Close()
+}
+
 func (route videoRoute) send(ctx context.Context, wire *httpclient.Request) (*http.Response, error) {
 	if route.channel.RequestZstd && len(route.headers.Values("Content-Encoding")) == 0 {
-		wire = zstdRequest(wire)
+		ctx, wire = prepareZstd(ctx, wire)
 	}
 	req, err := axon.HTTPRequest(ctx, wire)
 	if err != nil {
@@ -97,15 +111,21 @@ func (route videoRoute) send(ctx context.Context, wire *httpclient.Request) (*ht
 		return nil, errors.New("video upstream client unavailable")
 	}
 	managed := *client
+	if route.span != nil {
+		managed.Transport = tracedTransport{base: client.Transport, span: route.span}
+	}
 	// Do not replay a generation POST or send configured credentials to a redirect target.
 	managed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	finish := helper.TrackUpstream(client, route.base, route.channel.UpstreamKeepAlive)
 	res, err := managed.Do(req)
 	if err != nil {
+		finish()
 		if cause := context.Cause(ctx); cause != nil {
 			return nil, cause
 		}
 		return nil, errors.New("video upstream request failed")
 	}
+	res.Body = &videoUpstreamBody{ReadCloser: res.Body, finish: sync.OnceFunc(finish)}
 	if res.StatusCode >= 300 && res.StatusCode < 400 && !(res.StatusCode == http.StatusNotModified && (req.Method == http.MethodGet || req.Method == http.MethodHead)) {
 		res.Body.Close()
 		return nil, errors.New("unexpected video upstream redirect")
@@ -179,7 +199,8 @@ func CreateVideo(c *gin.Context) {
 	metrics.StartLog(ctx)
 	defer metrics.FinalizeIfUnsaved(ctx, errors.New("video request interrupted"))
 	ch, key := route.channel, route.key
-	span := iter.StartAttempt(ch.ID, key.ID, ch.Name)
+	span := iter.StartAttempt(ch.ID, key.ID, ch.Name, metrics.StartTime)
+	route.span = span
 	// An accepted job can incur a charge even if reading its response fails.
 	// Select a healthy route up front, then submit exactly once.
 	submission, status, err := route.create(c, input, metrics)

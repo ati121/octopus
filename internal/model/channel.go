@@ -126,27 +126,28 @@ func (m ChannelModelTypes) Normalize() (ChannelModelTypes, error) {
 }
 
 type Channel struct {
-	ID              int                   `json:"id" gorm:"primaryKey"`
-	Name            string                `json:"name" gorm:"unique;not null"`
-	Type            outbound.OutboundType `json:"type"`
-	Enabled         bool                  `json:"enabled" gorm:"default:true"`
-	BaseUrls        []BaseUrl             `json:"base_urls" gorm:"serializer:json"`
-	Keys            []ChannelKey          `json:"keys" gorm:"foreignKey:ChannelID"`
-	Model           string                `json:"model"`
-	CustomModel     string                `json:"custom_model"`
-	ModelTypes      ChannelModelTypes     `json:"model_types" gorm:"serializer:json"`
-	ProxyMode       ProxyUsageMode        `json:"proxy_mode" gorm:"type:varchar(16);not null;default:'direct'"`
-	ProxyConfigID   *int                  `json:"proxy_config_id"`
-	ProxyURL        string                `json:"proxy_url" gorm:"column:proxy_url;type:varchar(1024);not null;default:''"`
-	Proxy           bool                  `json:"-" gorm:"default:false"`
-	AutoSync        bool                  `json:"auto_sync" gorm:"default:false"`
-	SkipHealthProbe bool                  `json:"skip_health_probe" gorm:"default:false"`
-	AutoGroup       AutoGroupType         `json:"auto_group" gorm:"default:0"`
-	CustomHeader    []CustomHeader        `json:"custom_header" gorm:"serializer:json"`
-	WSMode          ChannelWSMode         `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
-	RedactMode      ChannelRedactMode     `json:"redact_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
-	RequestZstd     bool                  `json:"request_zstd" gorm:"not null;default:false"`
-	ParamOverride   *string               `json:"param_override"`
+	ID                int                   `json:"id" gorm:"primaryKey"`
+	Name              string                `json:"name" gorm:"unique;not null"`
+	Type              outbound.OutboundType `json:"type"`
+	Enabled           bool                  `json:"enabled" gorm:"default:true"`
+	BaseUrls          []BaseUrl             `json:"base_urls" gorm:"serializer:json"`
+	Keys              []ChannelKey          `json:"keys" gorm:"foreignKey:ChannelID"`
+	Model             string                `json:"model"`
+	CustomModel       string                `json:"custom_model"`
+	ModelTypes        ChannelModelTypes     `json:"model_types" gorm:"serializer:json"`
+	ProxyMode         ProxyUsageMode        `json:"proxy_mode" gorm:"type:varchar(16);not null;default:'direct'"`
+	ProxyConfigID     *int                  `json:"proxy_config_id"`
+	ProxyURL          string                `json:"proxy_url" gorm:"column:proxy_url;type:varchar(1024);not null;default:''"`
+	Proxy             bool                  `json:"-" gorm:"default:false"`
+	AutoSync          bool                  `json:"auto_sync" gorm:"default:false"`
+	SkipHealthProbe   bool                  `json:"skip_health_probe" gorm:"default:false"`
+	AutoGroup         AutoGroupType         `json:"auto_group" gorm:"default:0"`
+	CustomHeader      []CustomHeader        `json:"custom_header" gorm:"serializer:json"`
+	WSMode            ChannelWSMode         `json:"ws_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
+	RedactMode        ChannelRedactMode     `json:"redact_mode" gorm:"type:varchar(16);not null;default:'inherit'"`
+	RequestZstd       bool                  `json:"request_zstd" gorm:"not null;default:false"`
+	UpstreamKeepAlive bool                  `json:"upstream_keep_alive" gorm:"not null;default:false"`
+	ParamOverride     *string               `json:"param_override"`
 	// EndpointPath 覆盖出站协议默认的请求路径，例如把 System One 的默认
 	// /systemone 改成上游实际暴露的 /decisions。留空时沿用协议默认路径。
 	EndpointPath  string                `json:"endpoint_path" gorm:"type:varchar(512);not null;default:''"`
@@ -212,31 +213,32 @@ type ChannelKeySelectOptions struct {
 
 // ChannelUpdateRequest 渠道更新请求 - 仅包含变更的数据
 type ChannelUpdateRequest struct {
-	ID              int                    `json:"id" binding:"required"`
-	Name            *string                `json:"name,omitempty"`
-	Type            *outbound.OutboundType `json:"type,omitempty"`
-	Enabled         *bool                  `json:"enabled,omitempty"`
-	BaseUrls        *[]BaseUrl             `json:"base_urls,omitempty"`
-	Model           *string                `json:"model,omitempty"`
-	CustomModel     *string                `json:"custom_model,omitempty"`
-	ModelTypes      *ChannelModelTypes     `json:"model_types,omitempty"`
-	ProxyMode       *ProxyUsageMode        `json:"proxy_mode,omitempty"`
-	ProxyConfigID   *int                   `json:"proxy_config_id,omitempty"`
-	ProxyURL        *string                `json:"proxy_url,omitempty"`
-	Proxy           *bool                  `json:"-"`
-	AutoSync        *bool                  `json:"auto_sync,omitempty"`
-	SkipHealthProbe *bool                  `json:"skip_health_probe,omitempty"`
-	AutoGroup       *AutoGroupType         `json:"auto_group,omitempty"`
-	CustomHeader    *[]CustomHeader        `json:"custom_header,omitempty"`
-	WSMode          *ChannelWSMode         `json:"ws_mode,omitempty"`
-	RedactMode      *ChannelRedactMode     `json:"redact_mode,omitempty"`
-	RequestZstd     *bool                  `json:"request_zstd,omitempty"`
-	ChannelProxy    *string                `json:"-"`
-	ParamOverride   *string                `json:"param_override,omitempty"`
-	EndpointPath    *string                `json:"endpoint_path,omitempty"`
-	ModelListPath   *string                `json:"model_list_path,omitempty"`
-	MatchRegex      *string                `json:"match_regex,omitempty"`
-	RoundRobin      *bool                  `json:"round_robin,omitempty"`
+	ID                int                    `json:"id" binding:"required"`
+	Name              *string                `json:"name,omitempty"`
+	Type              *outbound.OutboundType `json:"type,omitempty"`
+	Enabled           *bool                  `json:"enabled,omitempty"`
+	BaseUrls          *[]BaseUrl             `json:"base_urls,omitempty"`
+	Model             *string                `json:"model,omitempty"`
+	CustomModel       *string                `json:"custom_model,omitempty"`
+	ModelTypes        *ChannelModelTypes     `json:"model_types,omitempty"`
+	ProxyMode         *ProxyUsageMode        `json:"proxy_mode,omitempty"`
+	ProxyConfigID     *int                   `json:"proxy_config_id,omitempty"`
+	ProxyURL          *string                `json:"proxy_url,omitempty"`
+	Proxy             *bool                  `json:"-"`
+	AutoSync          *bool                  `json:"auto_sync,omitempty"`
+	SkipHealthProbe   *bool                  `json:"skip_health_probe,omitempty"`
+	AutoGroup         *AutoGroupType         `json:"auto_group,omitempty"`
+	CustomHeader      *[]CustomHeader        `json:"custom_header,omitempty"`
+	WSMode            *ChannelWSMode         `json:"ws_mode,omitempty"`
+	RedactMode        *ChannelRedactMode     `json:"redact_mode,omitempty"`
+	RequestZstd       *bool                  `json:"request_zstd,omitempty"`
+	UpstreamKeepAlive *bool                  `json:"upstream_keep_alive,omitempty"`
+	ChannelProxy      *string                `json:"-"`
+	ParamOverride     *string                `json:"param_override,omitempty"`
+	EndpointPath      *string                `json:"endpoint_path,omitempty"`
+	ModelListPath     *string                `json:"model_list_path,omitempty"`
+	MatchRegex        *string                `json:"match_regex,omitempty"`
+	RoundRobin        *bool                  `json:"round_robin,omitempty"`
 
 	KeysToAdd    []ChannelKeyAddRequest    `json:"keys_to_add,omitempty"`
 	KeysToUpdate []ChannelKeyUpdateRequest `json:"keys_to_update,omitempty"`

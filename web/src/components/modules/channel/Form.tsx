@@ -13,7 +13,7 @@ import { Input } from '@/components/ui/input';
 import { toast } from '@/components/common/Toast';
 import { useTranslations } from 'next-intl';
 import { RedactModeSelect } from './RedactModeSelect';
-import { RequestZstdSwitch } from './RequestZstdSwitch';
+import { TransportSwitch } from './TransportSwitch';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { RefreshCw, X, Plus } from 'lucide-react';
 import { CHANNEL_TYPE_OPTIONS, ModelBadge } from './ModelBadge';
@@ -35,6 +35,7 @@ export interface ChannelFormData {
     ws_mode: ChannelWSMode;
     redact_mode: ChannelRedactMode;
     request_zstd: boolean;
+    upstream_keep_alive: boolean;
     proxy_mode: Channel['proxy_mode'];
     proxy_config_id: number | null;
     proxy_url: string;
@@ -565,9 +566,15 @@ export function ChannelForm({
                         {t('advanced')}
                     </AccordionTrigger>
                     <AccordionContent className="pt-4 px-4 pb-4 space-y-4 border-t">
-                        <RequestZstdSwitch
+                        <TransportSwitch
+                            setting="requestZstd"
                             checked={formData.request_zstd}
                             onChange={(request_zstd) => onFormDataChange({ ...formData, request_zstd })}
+                        />
+                        <TransportSwitch
+                            setting="upstreamKeepAlive"
+                            checked={formData.upstream_keep_alive}
+                            onChange={(upstream_keep_alive) => onFormDataChange({ ...formData, upstream_keep_alive })}
                         />
                         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                             {usesResponseType ? (

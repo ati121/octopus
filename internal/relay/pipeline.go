@@ -154,7 +154,11 @@ func (ra *relayAttempt) writePipelineStream(ctx context.Context, events streams.
 		}
 		writer.Flush()
 		if !ra.streamPayloadWritten.Swap(true) {
-			ra.metrics.SetFirstTokenTime(time.Now())
+			now := time.Now()
+			if ra.span != nil {
+				ra.span.MarkFirstFlush(now)
+			}
+			ra.metrics.SetFirstTokenTime(now)
 			ra.stopFirstTokenTimer()
 		}
 		return nil
@@ -250,19 +254,21 @@ func (ra *relayAttempt) writePipelineStream(ctx context.Context, events streams.
 
 func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 	out := ra.outAdapter.(*axon.Outbound)
-	if err := out.Configure(ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey); err != nil {
+	base := ra.channel.GetBaseUrl()
+	if err := out.Configure(base, ra.usedKey.ChannelKey); err != nil {
 		return 0, err
 	}
 	client, err := helper.ChannelHTTPClientWithContext(ctx, ra.channel)
 	if err != nil {
 		return 0, err
 	}
+	defer helper.TrackUpstream(client, base, ra.channel.UpstreamKeepAlive)()
 	managedClient := *client
 	transport := client.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	managedClient.Transport = observedTransport{base: transport, ra: ra}
+	managedClient.Transport = observedTransport{base: tracedTransport{base: transport, span: ra.span}, ra: ra}
 	budget := ra.attachFirstTokenBudget((&http.Request{}).WithContext(ctx))
 	budget = ra.attachRequestTimeout(budget)
 	defer ra.closeFirstTokenBudget()

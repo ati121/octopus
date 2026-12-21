@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"net"
 	"net/http"
@@ -154,6 +155,13 @@ func clonedDefaultTransport() (*http.Transport, error) {
 		return nil, fmt.Errorf("default transport is not *http.Transport")
 	}
 	cloned := transport.Clone()
+	// Each cached transport has its own bounded session cache, including when
+	// switching proxies. Preserve the default protocol negotiation and trust store.
+	cloned.IdleConnTimeout = 10 * time.Minute
+	if cloned.TLSClientConfig == nil {
+		cloned.TLSClientConfig = &tls.Config{}
+	}
+	cloned.TLSClientConfig.ClientSessionCache = tls.NewLRUClientSessionCache(64)
 	return cloned, nil
 }
 

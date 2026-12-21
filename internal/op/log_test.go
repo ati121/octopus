@@ -27,6 +27,17 @@ func resetRelayLogStateForTest() {
 	relayLogStreamTokensLock.Unlock()
 }
 
+func TestHTTPPhasesOnlyInLogDetails(t *testing.T) {
+	full := model.RelayLog{Attempts: []model.ChannelAttempt{{Status: model.AttemptSkipped}, {HTTP: &model.UpstreamHTTP{Reused: new(false), WriteMs: new(int64(0))}}}}
+	if light := relayLogLightCopy(full); light.Attempts[1].HTTP != nil || full.Attempts[1].HTTP == nil {
+		t.Fatal("light log should omit the connection timings without changing details")
+	}
+	b, err := json.Marshal(full.Attempts[1].HTTP)
+	if err != nil || string(b) != `{"reused":false,"write_ms":0}` {
+		t.Fatalf("missing phases and zero values must remain distinct: %s, %v", b, err)
+	}
+}
+
 func TestRelayLogAddBoundsLargeContentAsJSON(t *testing.T) {
 	resetRelayLogStateForTest()
 	t.Cleanup(resetRelayLogStateForTest)

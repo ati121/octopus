@@ -16,6 +16,23 @@ export type RelayLogWSExecMode = 'passthrough' | 'transform';
 
 export type RelayLogWSRecovery = 'reconnect' | 'replay' | 'downgrade';
 
+export interface UpstreamHTTP {
+    protocol?: string;
+    reused?: boolean;
+    idle_ms?: number;
+    tls_resumed?: boolean;
+    acquire_ms?: number;
+    dns_ms?: number;
+    tcp_ms?: number;
+    tls_ms?: number;
+    write_ms?: number;
+    relay_to_write_ms?: number;
+    wait_ms?: number;
+    first_flush_ms?: number;
+    request_bytes?: number;
+    zstd_original_bytes?: number;
+}
+
 /**
  * 单次渠道尝试信息
  */
@@ -30,6 +47,7 @@ export interface ChannelAttempt {
     duration: number;       // 耗时(毫秒)
     sticky?: boolean;
     msg?: string;
+    http?: UpstreamHTTP;
 }
 
 /**

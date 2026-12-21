@@ -151,7 +151,7 @@ func (it *Iterator) SkipCircuitBreak(channelID, channelKeyID int, channelName st
 }
 
 // StartAttempt 开始一次真实转发尝试，返回 Span 用于记录结果
-func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string) *AttemptSpan {
+func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string, relayStart time.Time) *AttemptSpan {
 	it.count++
 	return &AttemptSpan{
 		attempt: model.ChannelAttempt{
@@ -162,8 +162,9 @@ func (it *Iterator) StartAttempt(channelID, channelKeyID int, channelName string
 			AttemptNum:   it.count,
 			Sticky:       it.IsSticky(),
 		},
-		startTime: time.Now(),
-		iter:      it,
+		relayStart: relayStart,
+		startTime:  time.Now(),
+		iter:       it,
 	}
 }
 
@@ -174,10 +175,24 @@ func (it *Iterator) Attempts() []model.ChannelAttempt {
 
 // AttemptSpan 管理单次通道尝试的生命周期（计时、状态、结果）
 type AttemptSpan struct {
-	attempt   model.ChannelAttempt
-	startTime time.Time
-	iter      *Iterator
-	ended     bool
+	attempt    model.ChannelAttempt
+	relayStart time.Time
+	startTime  time.Time
+	iter       *Iterator
+	ended      bool
+}
+
+func (s *AttemptSpan) SetHTTP(info *model.UpstreamHTTP, wrote time.Time) {
+	if !s.relayStart.IsZero() && !wrote.Before(s.relayStart) {
+		info.RelayToWriteMs = new(wrote.Sub(s.relayStart).Milliseconds())
+	}
+	s.attempt.HTTP = info
+}
+
+func (s *AttemptSpan) MarkFirstFlush(now time.Time) {
+	if trace := s.attempt.HTTP; trace != nil && trace.FirstFlushMs == nil {
+		trace.FirstFlushMs = new(now.Sub(s.startTime).Milliseconds())
+	}
 }
 
 // End 结束尝试：设置状态，自动计算耗时，追加到 Iterator

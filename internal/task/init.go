@@ -15,6 +15,7 @@ const (
 	TaskSyncLLM           = "sync_llm"
 	TaskCleanLLM          = "clean_llm"
 	TaskBaseUrlDelay      = "base_url_delay"
+	TaskUpstreamKeepAlive = "upstream_keep_alive"
 	TaskSiteSync          = "site_sync"
 	TaskSiteCheckin       = "site_checkin"
 	TaskWSAffinityCleanup = "ws_affinity_cleanup"
@@ -26,6 +27,9 @@ func Init() {
 	Register(TaskVideoTracking, 5*time.Second, false, relay.PollPendingVideos)
 	// 注册基础URL延迟任务
 	Register(TaskBaseUrlDelay, 24*time.Hour, true, ChannelBaseUrlDelayTask)
+	// Leave headroom before common 60s gateway idle timeouts, even if a tick
+	// arrives just before the 45s activity threshold.
+	Register(TaskUpstreamKeepAlive, 10*time.Second, false, ChannelKeepAliveTask)
 
 	// 注册LLM同步任务
 	syncLLMIntervalHours, err := op.SettingGetInt(model.SettingKeySyncLLMInterval)

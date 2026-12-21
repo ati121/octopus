@@ -365,6 +365,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		selectFields = append(selectFields, "request_zstd")
 		updates.RequestZstd = *req.RequestZstd
 	}
+	if req.UpstreamKeepAlive != nil {
+		selectFields = append(selectFields, "upstream_keep_alive")
+		updates.UpstreamKeepAlive = *req.UpstreamKeepAlive
+	}
 	if req.ParamOverride != nil {
 		selectFields = append(selectFields, "param_override")
 		updates.ParamOverride = req.ParamOverride
