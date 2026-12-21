@@ -1,4 +1,4 @@
-import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelRedactMode, type ChannelWSMode, useFetchModel, useTestChannelURL } from '@/api/endpoints/channel';
+import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelRedactMode, type ChannelURLTestTarget, type ChannelWSMode, useFetchModel, useTestChannelURL } from '@/api/endpoints/channel';
 import { customProxyURLError, ProxySelector } from '@/components/modules/proxy-pool/ProxySelector';
 import {
     Select,
@@ -54,6 +54,7 @@ export interface ChannelFormData {
     auto_group: AutoGroupType;
     match_regex: string;
     url_failover: boolean;
+    allow_private_test: boolean;
 }
 
 export interface ChannelFormProps {
@@ -76,8 +77,6 @@ import {
     AccordionTrigger,
 } from "@/components/ui/accordion";
 
-type URLTestTarget = Pick<ChannelFormData, 'proxy_mode' | 'proxy_config_id' | 'proxy_url'> & { url: string };
-
 function validFailoverURLs(urls: Channel['base_urls']) {
     const seen = new Set<string>();
     for (const { url } of urls) {
@@ -94,7 +93,7 @@ function validFailoverURLs(urls: Channel['base_urls']) {
     return seen.size >= 2 && seen.size === urls.length;
 }
 
-function URLTestButton({ target, index }: { target: URLTestTarget; index: number }) {
+function URLTestButton({ target, index }: { target: ChannelURLTestTarget; index: number }) {
     const t = useTranslations('channel.form.urlTest');
     const test = useTestChannelURL();
     const result = test.data;
@@ -103,6 +102,8 @@ function URLTestButton({ target, index }: { target: URLTestTarget; index: number
     let label = t('test');
     if (test.isPending) label = t('testing');
     else if (result?.success) label = result.duration_ms === 0 ? '<1 ms' : `${result.duration_ms} ms`;
+    else if (result?.reason === 'private') label = t(target.allow_private_test ? 'useIP' : 'private');
+    else if (result?.reason === 'blocked') label = t('blocked');
     else if (failed) label = result?.timeout ? t('timeout') : t('failed');
 
     return (
@@ -171,6 +172,7 @@ export function ChannelForm({
         proxy_config_id: formData.proxy_mode === 'pool' ? formData.proxy_config_id : null,
         proxy_url: formData.proxy_mode === 'custom' ? formData.proxy_url.trim() : '',
     };
+    const testOptions = { ...testProxy, allow_private_test: formData.allow_private_test };
 
     // 与后端 regexp2 的 ECMAScript 模式对齐：支持 (?i)(?s)(?m) 内联 flag。
     const matchRegexError = useMemo(() => {
@@ -424,9 +426,9 @@ export function ChannelForm({
                                                         className="rounded-xl flex-1"
                                                     />
                                                     <URLTestButton
-                                                        key={JSON.stringify([u.url, testProxy])}
+                                                        key={JSON.stringify([u.url, testOptions])}
                                                         index={idx}
-                                                        target={{ url: u.url.trim(), ...testProxy }}
+                                                        target={{ url: u.url.trim(), ...testOptions }}
                                                     />
                                                     {multiple && (
                                                         <Button
@@ -450,6 +452,20 @@ export function ChannelForm({
                         )}
                     </Droppable>
                 </DragDropContext>
+                <div className="rounded-xl bg-muted/40 px-3 py-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-2 text-sm font-medium">
+                        {t('urlTest.allowPrivate')}
+                        <Switch
+                            aria-label={t('urlTest.allowPrivate')}
+                            aria-describedby={`${idPrefix}-private-test-hint`}
+                            checked={formData.allow_private_test}
+                            onCheckedChange={checked => onFormDataChange({ ...formData, allow_private_test: checked })}
+                        />
+                    </label>
+                    <p id={`${idPrefix}-private-test-hint`} className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                        {t('urlTest.privateHint')}
+                    </p>
+                </div>
                 <div className="rounded-xl bg-muted/40 px-3 py-2">
                     <label className="flex cursor-pointer items-center justify-between gap-2 text-sm font-medium">
                         {t('failover')}

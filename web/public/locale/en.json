@@ -959,6 +959,11 @@
             "baseUrls": "Base URLs",
             "baseUrlUrl": "URL",
             "urlTest": {
+                "allowPrivate": "Allow private IP tests",
+                "privateHint": "Only for manual tests on this channel. Enter a trusted EasyTier or LAN IP directly. Loopback, link-local and cloud metadata addresses stay blocked.",
+                "private": "Private IP",
+                "useIP": "Use an IP",
+                "blocked": "Blocked",
                 "test": "Test",
                 "testing": "Testing",
                 "failed": "Failed",

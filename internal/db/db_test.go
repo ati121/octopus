@@ -37,10 +37,10 @@ func TestChannelFailoverMigration(t *testing.T) {
 		t.Fatal(err)
 	}
 	var ch model.Channel
-	if err := store.First(&ch, 1).Error; err != nil || ch.URLFailover || !ch.RoundRobin || ch.GetBaseUrl() != "http://100.64.0.1/v1" {
+	if err := store.First(&ch, 1).Error; err != nil || ch.URLFailover || ch.AllowPrivateTest || !ch.RoundRobin || ch.GetBaseUrl() != "http://100.64.0.1/v1" {
 		t.Fatalf("legacy settings changed: %v", err)
 	}
-	if err := store.Model(&ch).Update("url_failover", true).Error; err != nil {
+	if err := store.Model(&ch).Updates(map[string]any{"url_failover": true, "allow_private_test": true}).Error; err != nil {
 		t.Fatal(err)
 	}
 	sqlDB, _ := store.DB()
@@ -49,7 +49,7 @@ func TestChannelFailoverMigration(t *testing.T) {
 	sqlDB, _ = store.DB()
 	defer sqlDB.Close()
 	var saved model.Channel
-	if err := store.First(&saved, 1).Error; err != nil || !saved.URLFailover || len(saved.BaseUrls) != 2 || store.Migrator().HasColumn("channels", "active_url_index") {
+	if err := store.First(&saved, 1).Error; err != nil || !saved.URLFailover || !saved.AllowPrivateTest || len(saved.BaseUrls) != 2 || store.Migrator().HasColumn("channels", "active_url_index") {
 		t.Fatalf("failed to persist only the configured state: %v", err)
 	}
 }

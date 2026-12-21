@@ -69,6 +69,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         auto_group: channel.auto_group,
         match_regex: channel.match_regex ?? '',
         url_failover: channel.url_failover,
+        allow_private_test: channel.allow_private_test,
     });
     const t = useTranslations('channel.detail');
     const tForm = useTranslations('channel.form');
@@ -127,6 +128,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if (formData.request_zstd !== channel.request_zstd) req.request_zstd = formData.request_zstd;
         if (formData.upstream_keep_alive !== channel.upstream_keep_alive) req.upstream_keep_alive = formData.upstream_keep_alive;
         if (formData.url_failover !== channel.url_failover) req.url_failover = formData.url_failover;
+        if (formData.allow_private_test !== channel.allow_private_test) req.allow_private_test = formData.allow_private_test;
 
         if (!headersEqual(formData.custom_header, channel.custom_header)) {
             req.custom_header = (formData.custom_header ?? [])

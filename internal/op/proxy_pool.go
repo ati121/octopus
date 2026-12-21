@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -309,21 +310,22 @@ func proxyConfigurationRefreshCache(ctx context.Context) error {
 	return nil
 }
 
-// ValidateTestTargetHost applies the same destination policy to manual channel
-// and proxy tests. Literal IPs (including Tailscale IPv4) need no DNS lookup.
+var (
+	ErrPrivateTestTarget = errors.New("private test address is not allowed")
+	ErrBlockedTestTarget = errors.New("test url host is not allowed")
+)
+
+// ValidateTestTargetHost never opts proxy pool tests or DNS names into private IPs.
 func ValidateTestTargetHost(ctx context.Context, host string) error {
 	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
 		return fmt.Errorf("test url must have a host")
 	}
-	if host == "localhost" || strings.HasSuffix(host, ".local") {
-		return fmt.Errorf("test url host is not allowed")
+	if host == "localhost" || strings.HasSuffix(host, ".local") || strings.Contains(host, "%") {
+		return ErrBlockedTestTarget
 	}
 	if ip := net.ParseIP(host); ip != nil {
-		if proxyTestIPDisallowed(ip) {
-			return fmt.Errorf("test url host is not allowed")
-		}
-		return nil
+		return ValidateTestTargetIP(ip, nil)
 	}
 	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
@@ -333,24 +335,31 @@ func ValidateTestTargetHost(ctx context.Context, host string) error {
 		return fmt.Errorf("test url host did not resolve")
 	}
 	for _, ip := range ips {
-		if proxyTestIPDisallowed(ip) {
-			return fmt.Errorf("test url host resolves to a disallowed address")
+		if err := ValidateTestTargetIP(ip, nil); err != nil {
+			return err
 		}
 	}
 	return nil
 }
 
-func proxyTestIPDisallowed(ip net.IP) bool {
-	if ip == nil {
-		return true
+// ValidateTestTargetIP permits a private IP only if it matches the explicitly
+// selected literal in this channel test. A nil selection denies all private IPs.
+// Loopback, link-local, multicast and cloud platform endpoints stay blocked.
+func ValidateTestTargetIP(ip, allowedPrivateIP net.IP) error {
+	if !ip.IsGlobalUnicast() {
+		return ErrBlockedTestTarget
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
-		return true
+	if v4 := ip.To4(); v4 != nil && (v4[0] == 0 || v4.Equal(net.IPv4(168, 63, 129, 16))) {
+		return ErrBlockedTestTarget
 	}
-	if v4 := ip.To4(); v4 != nil {
-		return v4[0] == 169 && v4[1] == 254
+	switch ip.String() {
+	case "100.100.100.200", "fd00:ec2::254", "fd00:ec2::23", "fd20:ce::254":
+		return ErrBlockedTestTarget
 	}
-	return ip.IsPrivate()
+	if ip.IsPrivate() && !ip.Equal(allowedPrivateIP) {
+		return ErrPrivateTestTarget
+	}
+	return nil
 }
 
 func newProxyTestHTTPClient(proxyURLStr string) (*http.Client, error) {

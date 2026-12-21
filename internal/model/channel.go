@@ -133,6 +133,7 @@ type Channel struct {
 	Enabled           bool                  `json:"enabled" gorm:"default:true"`
 	BaseUrls          []BaseUrl             `json:"base_urls" gorm:"serializer:json"`
 	URLFailover       bool                  `json:"url_failover" gorm:"not null;default:false"`
+	AllowPrivateTest  bool                  `json:"allow_private_test" gorm:"not null;default:false"`
 	ActiveURLIndex    int                   `json:"active_url_index" gorm:"-"`
 	Lines             *failover.State       `json:"-" gorm:"-"`
 	Keys              []ChannelKey          `json:"keys" gorm:"foreignKey:ChannelID"`
@@ -223,6 +224,7 @@ type ChannelUpdateRequest struct {
 	Enabled           *bool                  `json:"enabled,omitempty"`
 	BaseUrls          *[]BaseUrl             `json:"base_urls,omitempty"`
 	URLFailover       *bool                  `json:"url_failover,omitempty"`
+	AllowPrivateTest  *bool                  `json:"allow_private_test,omitempty"`
 	Model             *string                `json:"model,omitempty"`
 	CustomModel       *string                `json:"custom_model,omitempty"`
 	ModelTypes        *ChannelModelTypes     `json:"model_types,omitempty"`

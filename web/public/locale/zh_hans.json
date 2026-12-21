@@ -959,6 +959,11 @@
             "baseUrls": "Base URLs",
             "baseUrlUrl": "地址",
             "urlTest": {
+                "allowPrivate": "允许内网测速",
+                "privateHint": "仅对本渠道手动测试生效。请直接填写可信的 EasyTier 或局域网 IP。回环、链路本地和云元数据地址仍受限。",
+                "private": "内网受限",
+                "useIP": "请填内网 IP",
+                "blocked": "地址受限",
                 "test": "测试",
                 "testing": "测试中",
                 "failed": "失败",

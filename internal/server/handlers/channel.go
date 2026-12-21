@@ -283,10 +283,11 @@ func fetchModel(c *gin.Context) {
 
 func testChannelURL(c *gin.Context) {
 	var request struct {
-		URL           string               `json:"url" binding:"required,max=4096"`
-		ProxyMode     model.ProxyUsageMode `json:"proxy_mode"`
-		ProxyConfigID *int                 `json:"proxy_config_id"`
-		ProxyURL      string               `json:"proxy_url"`
+		URL              string               `json:"url" binding:"required,max=4096"`
+		AllowPrivateTest bool                 `json:"allow_private_test"`
+		ProxyMode        model.ProxyUsageMode `json:"proxy_mode"`
+		ProxyConfigID    *int                 `json:"proxy_config_id"`
+		ProxyURL         string               `json:"proxy_url"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		resp.InvalidJSON(c)
@@ -300,13 +301,23 @@ func testChannelURL(c *gin.Context) {
 		resp.InvalidParam(c)
 		return
 	}
-	channel := &model.Channel{ProxyMode: request.ProxyMode, ProxyConfigID: request.ProxyConfigID, ProxyURL: proxyURL}
+	channel := &model.Channel{
+		ProxyMode: request.ProxyMode, ProxyConfigID: request.ProxyConfigID, ProxyURL: proxyURL,
+		AllowPrivateTest: request.AllowPrivateTest,
+	}
 	ms, err := helper.TestChannelURL(c.Request.Context(), channel, strings.TrimSpace(request.URL))
 	if err != nil {
 		// Keep addresses, proxy credentials and transport errors out of the response.
 		var networkErr net.Error
 		timedOut := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout())
-		resp.Success(c, gin.H{"success": false, "timeout": timedOut})
+		result := gin.H{"success": false, "timeout": timedOut}
+		switch {
+		case errors.Is(err, op.ErrPrivateTestTarget):
+			result["reason"] = "private"
+		case errors.Is(err, op.ErrBlockedTestTarget):
+			result["reason"] = "blocked"
+		}
+		resp.Success(c, result)
 		return
 	}
 	resp.Success(c, gin.H{"success": true, "duration_ms": ms})

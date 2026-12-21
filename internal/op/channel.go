@@ -304,6 +304,10 @@ func channelUpdate(req *model.ChannelUpdateRequest, ctx context.Context, manual 
 		selectFields = append(selectFields, "url_failover")
 		updates.URLFailover = *req.URLFailover
 	}
+	if req.AllowPrivateTest != nil {
+		selectFields = append(selectFields, "allow_private_test")
+		updates.AllowPrivateTest = *req.AllowPrivateTest
+	}
 	if req.Model != nil {
 		selectFields = append(selectFields, "model")
 		updates.Model = *req.Model

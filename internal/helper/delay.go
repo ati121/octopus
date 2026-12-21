@@ -24,6 +24,19 @@ func TestChannelURL(ctx context.Context, channel *model.Channel, target string) 
 		(req.URL.Scheme != "http" && req.URL.Scheme != "https") {
 		return 0, errors.New("invalid channel URL")
 	}
+	// A saved preference must never grant a hostname access to private DNS
+	// results. Only allow the literal address selected in the admin form.
+	host := req.URL.Hostname()
+	literal := net.ParseIP(host)
+	var allowedPrivateIP net.IP
+	if channel != nil && channel.AllowPrivateTest {
+		allowedPrivateIP = literal
+	}
+	if literal != nil {
+		if err := op.ValidateTestTargetIP(literal, allowedPrivateIP); err != nil {
+			return 0, err
+		}
+	}
 	client, err := ChannelHTTPClientWithContext(ctx, channel)
 	if err != nil {
 		return 0, err
@@ -42,19 +55,24 @@ func TestChannelURL(ctx context.Context, channel *model.Channel, target string) 
 	dialer := &net.Dialer{Timeout: channelURLTestTimeout}
 	if channel.ProxyMode == model.ProxyUsageModeDirect || channel.ProxyMode == "" {
 		// Check the actual dial address after DNS, without resolving the host twice.
-		dialer.ControlContext = func(ctx context.Context, _, addr string, _ syscall.RawConn) error {
+		dialer.ControlContext = func(_ context.Context, _, addr string, _ syscall.RawConn) error {
 			ip, _, err := net.SplitHostPort(addr)
 			if err != nil {
 				return err
 			}
-			return op.ValidateTestTargetHost(ctx, ip)
+			return op.ValidateTestTargetIP(net.ParseIP(ip), allowedPrivateIP)
 		}
 		transport.DialContext = dialer.DialContext
-	} else if err := op.ValidateTestTargetHost(ctx, req.URL.Hostname()); err != nil {
-		return 0, err
-	} else if transport.Proxy != nil {
-		// HTTP(S) proxies use a standard dialer. SOCKS needs its own DialContext.
-		transport.DialContext = dialer.DialContext
+	} else {
+		if literal == nil {
+			if err := op.ValidateTestTargetHost(ctx, host); err != nil {
+				return 0, err
+			}
+		}
+		if transport.Proxy != nil {
+			// HTTP(S) proxies use a standard dialer. SOCKS needs its own DialContext.
+			transport.DialContext = dialer.DialContext
+		}
 	}
 	req.Header.Set("User-Agent", "")
 	start := time.Now()

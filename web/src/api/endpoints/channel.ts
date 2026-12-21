@@ -112,6 +112,7 @@ export type Channel = {
     model_list_path?: string;
     match_regex?: string | null;
     url_failover: boolean;
+    allow_private_test: boolean;
     active_url_index: number;
     managed: boolean;
     managed_source?: ManagedChannelSource | null;
@@ -154,6 +155,7 @@ export type CreateChannelRequest = {
     model_list_path?: string;
     match_regex?: string | null;
     url_failover?: boolean;
+    allow_private_test?: boolean;
 };
 
 /**
@@ -185,6 +187,7 @@ export type UpdateChannelRequest = {
     model_list_path?: string;
     match_regex?: string | null;
     url_failover?: boolean;
+    allow_private_test?: boolean;
     // keys diff
     keys_to_add?: Array<Pick<ChannelKey, 'enabled' | 'channel_key' | 'remark'>>;
     keys_to_update?: Array<{ id: number; enabled?: boolean; channel_key?: string; remark?: string }>;
@@ -203,13 +206,15 @@ export type FetchModelRequest = {
     custom_header?: CustomHeader[];
 };
 
+export type ChannelURLTestTarget = Pick<Channel, 'proxy_mode' | 'proxy_config_id' | 'proxy_url' | 'allow_private_test'> & { url: string };
+
 type ChannelURLTestResult =
     | { success: true; duration_ms: number }
-    | { success: false; timeout: boolean };
+    | { success: false; timeout: boolean; reason?: 'private' | 'blocked' };
 
 export function useTestChannelURL() {
     return useMutation({
-        mutationFn: (target: Pick<Channel, 'proxy_mode' | 'proxy_config_id' | 'proxy_url'> & { url: string }) =>
+        mutationFn: (target: ChannelURLTestTarget) =>
             apiClient.post<ChannelURLTestResult>('/api/v1/channel/test-url', target),
         retry: false,
     });
@@ -239,6 +244,7 @@ export function useChannelList() {
                 managed_source: item.managed_source ?? null,
                 base_urls: item.base_urls ?? [],
                 url_failover: item.url_failover === true,
+                allow_private_test: item.allow_private_test === true,
                 active_url_index: item.url_failover ? (item.active_url_index ?? 0) : 0,
                 custom_header: item.custom_header ?? [],
                 ws_mode: item.ws_mode ?? 'inherit',

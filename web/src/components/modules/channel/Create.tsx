@@ -39,6 +39,7 @@ export function CreateDialogContent() {
         enabled: true,
         match_regex: '',
         url_failover: false,
+        allow_private_test: false,
     });
     const t = useTranslations('channel.create');
     const tProxy = useTranslations('proxyPool');
@@ -92,6 +93,7 @@ export function CreateDialogContent() {
                 model_list_path: formData.model_list_path.trim(),
                 match_regex: formData.match_regex.trim(),
                 url_failover: formData.url_failover,
+                allow_private_test: formData.allow_private_test,
             },
             {
                 onSuccess: () => {
@@ -120,6 +122,7 @@ export function CreateDialogContent() {
                         enabled: true,
                         match_regex: '',
                         url_failover: false,
+                        allow_private_test: false,
                     });
                     setIsOpen(false);
                 }

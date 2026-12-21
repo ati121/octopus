@@ -64,6 +64,7 @@ type channelURLTestResponse struct {
 		Success    bool   `json:"success"`
 		DurationMS *int64 `json:"duration_ms"`
 		Timeout    bool   `json:"timeout"`
+		Reason     string `json:"reason"`
 	} `json:"data"`
 }
 
@@ -128,6 +129,48 @@ func TestChannelURLRejectsInvalidTargetsAndTimesOut(t *testing.T) {
 	got := runChannelURLTest(t, ctx, `{"url":"http://192.0.2.1/v1"}`).Data
 	if !got.Timeout || got.Success || got.DurationMS != nil {
 		t.Fatalf("expected timeout without delay, got %+v", got)
+	}
+}
+
+func TestChannelURLPrivateOptIn(t *testing.T) {
+	// The local proxy handles the whole request; no LAN address is dialed.
+	const target = "http://10.10.10.2:3425/v1"
+	var calls atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		if r.Method != http.MethodHead || r.RequestURI != target || r.Header.Get("Authorization") != "" || r.Header.Get("Cookie") != "" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.RequestURI)
+		}
+		w.Header().Set("Location", "http://127.0.0.1/")
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer proxy.Close()
+	for _, tc := range []struct {
+		option string
+		wantOK bool
+	}{
+		{"", false},
+		{`,"allow_private_test":true`, true},
+		{`,"allow_private_test":false`, false},
+	} {
+		body := fmt.Sprintf(`{"url":%q,"proxy_mode":"custom","proxy_url":%q%s}`, target, proxy.URL, tc.option)
+		got := runChannelURLTest(t, t.Context(), body).Data
+		if tc.wantOK {
+			if !got.Success || got.DurationMS == nil || got.Reason != "" {
+				t.Fatalf("opted-in address: %+v", got)
+			}
+		} else if got.Success || got.DurationMS != nil || got.Timeout || got.Reason != "private" {
+			t.Fatalf("private test without opt-in: %+v", got)
+		}
+	}
+	for _, target := range []string{"127.0.0.1", "[::1]", "[::ffff:127.0.0.1]", "0.0.0.0", "169.254.169.254", "100.100.100.200", "[fd00:ec2::254]", "[fd20:ce::254]", "[fe80::1]", "224.0.0.1"} {
+		body := fmt.Sprintf(`{"url":"http://%s/v1","proxy_mode":"custom","proxy_url":%q,"allow_private_test":true}`, target, proxy.URL)
+		if got := runChannelURLTest(t, t.Context(), body).Data; got.Success || got.DurationMS != nil || got.Reason != "blocked" {
+			t.Fatalf("protected address %s: %+v", target, got)
+		}
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected one authorized HEAD, got %d", calls.Load())
 	}
 }
 
