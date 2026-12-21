@@ -955,6 +955,14 @@
             "type": "Channel Type",
             "baseUrls": "Base URLs",
             "baseUrlUrl": "URL",
+            "urlTest": {
+                "test": "Test",
+                "testing": "Testing",
+                "failed": "Failed",
+                "timeout": "Timeout",
+                "label": "Test latency for URL {index}: {result}",
+                "hint": "Time one HEAD request from Octopus to the response headers using the current proxy settings. No API key needed. Click to retest."
+            },
             "baseUrlDelay": "Delay(ms)",
             "advanced": "Advanced Settings",
             "apiKey": "API Key",

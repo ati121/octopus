@@ -202,6 +202,18 @@ export type FetchModelRequest = {
     custom_header?: CustomHeader[];
 };
 
+type ChannelURLTestResult =
+    | { success: true; duration_ms: number }
+    | { success: false; timeout: boolean };
+
+export function useTestChannelURL() {
+    return useMutation({
+        mutationFn: (target: Pick<Channel, 'proxy_mode' | 'proxy_config_id' | 'proxy_url'> & { url: string }) =>
+            apiClient.post<ChannelURLTestResult>('/api/v1/channel/test-url', target),
+        retry: false,
+    });
+}
+
 /**
  * 获取渠道列表 Hook
  * 

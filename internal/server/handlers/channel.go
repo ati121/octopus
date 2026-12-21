@@ -2,6 +2,8 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -47,6 +49,10 @@ func init() {
 		AddRoute(
 			router.NewRoute("/fetch-model", http.MethodPost).
 				Handle(fetchModel),
+		).
+		AddRoute(
+			router.NewRoute("/test-url", http.MethodPost).
+				Handle(testChannelURL),
 		)
 	router.NewGroupRouter("/api/v1/channel").
 		Use(middleware.Auth()).
@@ -255,6 +261,37 @@ func fetchModel(c *gin.Context) {
 		return
 	}
 	resp.Success(c, models)
+}
+
+func testChannelURL(c *gin.Context) {
+	var request struct {
+		URL           string               `json:"url" binding:"required,max=4096"`
+		ProxyMode     model.ProxyUsageMode `json:"proxy_mode"`
+		ProxyConfigID *int                 `json:"proxy_config_id"`
+		ProxyURL      string               `json:"proxy_url"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		resp.InvalidJSON(c)
+		return
+	}
+	if request.ProxyMode == "" {
+		request.ProxyMode = model.ProxyUsageModeDirect
+	}
+	proxyURL, err := model.NormalizeCustomProxyURL(request.ProxyMode, request.ProxyURL)
+	if err != nil || request.ProxyMode.Validate(false) != nil {
+		resp.InvalidParam(c)
+		return
+	}
+	channel := &model.Channel{ProxyMode: request.ProxyMode, ProxyConfigID: request.ProxyConfigID, ProxyURL: proxyURL}
+	ms, err := helper.TestChannelURL(c.Request.Context(), channel, strings.TrimSpace(request.URL))
+	if err != nil {
+		// Keep addresses, proxy credentials and transport errors out of the response.
+		var networkErr net.Error
+		timedOut := errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &networkErr) && networkErr.Timeout())
+		resp.Success(c, gin.H{"success": false, "timeout": timedOut})
+		return
+	}
+	resp.Success(c, gin.H{"success": true, "duration_ms": ms})
 }
 
 func validateChannelModelSync(matchRegex, modelListPath *string) error {

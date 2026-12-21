@@ -955,6 +955,14 @@
             "type": "供應源類型",
             "baseUrls": "Base URLs",
             "baseUrlUrl": "地址",
+            "urlTest": {
+                "test": "測試",
+                "testing": "測試中",
+                "failed": "失敗",
+                "timeout": "逾時",
+                "label": "測試第 {index} 個位址的延遲：{result}",
+                "hint": "從 Octopus 依目前代理設定傳送一次 HEAD 請求，測量收到回應標頭的耗時。無需 API Key，點擊可重測。"
+            },
             "baseUrlDelay": "延遲(ms)",
             "advanced": "進階設定",
             "apiKey": "API Key",

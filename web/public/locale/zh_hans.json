@@ -955,6 +955,14 @@
             "type": "渠道类型",
             "baseUrls": "Base URLs",
             "baseUrlUrl": "地址",
+            "urlTest": {
+                "test": "测试",
+                "testing": "测试中",
+                "failed": "失败",
+                "timeout": "超时",
+                "label": "测试第 {index} 个地址的延迟：{result}",
+                "hint": "从 Octopus 按当前代理设置发送一次 HEAD 请求，测量收到响应头的耗时。无需 API Key，点击可重测。"
+            },
             "baseUrlDelay": "延迟(ms)",
             "advanced": "高级设置",
             "apiKey": "API Key",

@@ -309,15 +309,10 @@ func proxyConfigurationRefreshCache(ctx context.Context) error {
 	return nil
 }
 
-func proxyTestTargetHostSafe(parsedTarget *url.URL) error {
-	if parsedTarget == nil {
-		return fmt.Errorf("test url is required")
-	}
-	host := strings.TrimSpace(parsedTarget.Hostname())
-	if host == "" {
-		host = strings.TrimSpace(parsedTarget.Host)
-	}
-	host = strings.Trim(strings.ToLower(host), ".")
+// ValidateTestTargetHost applies the same destination policy to manual channel
+// and proxy tests. Literal IPs (including Tailscale IPv4) need no DNS lookup.
+func ValidateTestTargetHost(ctx context.Context, host string) error {
+	host = strings.Trim(strings.ToLower(strings.TrimSpace(host)), ".")
 	if host == "" {
 		return fmt.Errorf("test url must have a host")
 	}
@@ -330,7 +325,7 @@ func proxyTestTargetHostSafe(parsedTarget *url.URL) error {
 		}
 		return nil
 	}
-	ips, err := net.LookupIP(host)
+	ips, err := net.DefaultResolver.LookupIP(ctx, "ip", host)
 	if err != nil {
 		return fmt.Errorf("resolve test url host: %w", err)
 	}
@@ -395,7 +390,7 @@ func ProxyConfigurationTest(req model.ProxyTestRequest, ctx context.Context) (mo
 	if err != nil || parsedTarget.Scheme == "" || parsedTarget.Host == "" || (parsedTarget.Scheme != "http" && parsedTarget.Scheme != "https") {
 		return model.ProxyTestResult{Success: false, Message: "test url must be a valid http or https url"}, nil
 	}
-	if err := proxyTestTargetHostSafe(parsedTarget); err != nil {
+	if err := ValidateTestTargetHost(ctx, parsedTarget.Hostname()); err != nil {
 		return model.ProxyTestResult{Success: false, Message: err.Error()}, nil
 	}
 

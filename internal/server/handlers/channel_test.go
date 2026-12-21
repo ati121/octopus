@@ -1,16 +1,91 @@
 package handlers
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 )
+
+type channelURLTestResponse struct {
+	Data struct {
+		Success    bool   `json:"success"`
+		DurationMS *int64 `json:"duration_ms"`
+		Timeout    bool   `json:"timeout"`
+	} `json:"data"`
+}
+
+func runChannelURLTest(t *testing.T, ctx context.Context, body string) channelURLTestResponse {
+	t.Helper()
+	w := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(w)
+	c.Request = httptest.NewRequestWithContext(ctx, http.MethodPost, "/api/v1/channel/test-url", strings.NewReader(body))
+	c.Request.Header.Set("Authorization", "Bearer admin-fixture")
+	c.Request.AddCookie(&http.Cookie{Name: "test", Value: "fixture"})
+	testChannelURL(c)
+	var result channelURLTestResponse
+	if w.Code != http.StatusOK || json.Unmarshal(w.Body.Bytes(), &result) != nil || strings.Contains(w.Body.String(), "fixture") {
+		t.Fatalf("unexpected test response: %d %s", w.Code, w.Body.String())
+	}
+	return result
+}
+
+func TestChannelURLMeasuresOnlySelectedAddress(t *testing.T) {
+	// A local proxy answers the HEAD directly. No tailnet or model is contacted.
+	const target = "http://100.64.0.17:3425/v1"
+	for _, status := range []int{200, 302, 401, 405, 503} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			var calls atomic.Int32
+			proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if calls.Add(1) != 1 || r.Method != http.MethodHead || r.RequestURI != target || r.ContentLength > 0 {
+					t.Errorf("unexpected probe: %s %s", r.Method, r.RequestURI)
+				}
+				for _, header := range []string{"Authorization", "Cookie", "X-Api-Key", "X-Test"} {
+					if r.Header.Get(header) != "" {
+						t.Errorf("unexpected header: %s", header)
+					}
+				}
+				if status == http.StatusFound {
+					w.Header().Set("Location", "/should-not-be-followed")
+				}
+				w.WriteHeader(status)
+			}))
+			defer proxy.Close()
+			body := fmt.Sprintf(`{"url":%q,"proxy_mode":"custom","proxy_url":%q,"keys":[{"channel_key":"fixture"}],"custom_header":[{"header_key":"X-Test","header_value":"fixture"}]}`, target, proxy.URL)
+			got := runChannelURLTest(t, t.Context(), body).Data
+			if !got.Success || got.DurationMS == nil || *got.DurationMS < 0 || calls.Load() != 1 {
+				t.Fatalf("expected one measured response, got %+v, calls=%d", got, calls.Load())
+			}
+		})
+	}
+}
+
+func TestChannelURLRejectsInvalidTargetsAndTimesOut(t *testing.T) {
+	local := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Error("direct probe reached a loopback address")
+	}))
+	defer local.Close()
+	for _, addr := range []string{"bad", "http://", "ftp://example.com", "http://%zz", "http://fixture@example.com/v1", local.URL, "http://[::1]/", "http://169.254.169.254/"} {
+		got := runChannelURLTest(t, t.Context(), fmt.Sprintf(`{"url":%q}`, addr)).Data
+		if got.Success || got.DurationMS != nil || got.Timeout {
+			t.Errorf("unexpected result for %q: %+v", addr, got)
+		}
+	}
+	ctx, cancel := context.WithDeadline(t.Context(), time.Now().Add(-time.Second))
+	defer cancel()
+	got := runChannelURLTest(t, ctx, `{"url":"http://192.0.2.1/v1"}`).Data
+	if !got.Timeout || got.Success || got.DurationMS != nil {
+		t.Fatalf("expected timeout without delay, got %+v", got)
+	}
+}
 
 func TestFetchModelUsesCustomModelListPath(t *testing.T) {
 	const path = "/catalog/v1/models?kind=all&tag=a%2Bb&tag=c%2Fd"

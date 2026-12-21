@@ -1,5 +1,5 @@
-import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelRedactMode, type ChannelWSMode, useFetchModel } from '@/api/endpoints/channel';
-import { ProxySelector } from '@/components/modules/proxy-pool/ProxySelector';
+import { ChannelType, type AutoGroupType, type Channel, type ChannelModelTypes, type ChannelRedactMode, type ChannelWSMode, useFetchModel, useTestChannelURL } from '@/api/endpoints/channel';
+import { customProxyURLError, ProxySelector } from '@/components/modules/proxy-pool/ProxySelector';
 import {
     Select,
     SelectContent,
@@ -15,7 +15,8 @@ import { useTranslations } from 'next-intl';
 import { RedactModeSelect } from './RedactModeSelect';
 import { TransportSwitch } from './TransportSwitch';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { RefreshCw, X, Plus } from 'lucide-react';
+import { Gauge, Loader2, RefreshCw, X, Plus } from 'lucide-react';
+import { cn } from '@/lib/utils';
 import { CHANNEL_TYPE_OPTIONS, ModelBadge } from './ModelBadge';
 
 export interface ChannelKeyFormItem {
@@ -73,6 +74,37 @@ import {
     AccordionTrigger,
 } from "@/components/ui/accordion";
 
+type URLTestTarget = Pick<ChannelFormData, 'proxy_mode' | 'proxy_config_id' | 'proxy_url'> & { url: string };
+
+function URLTestButton({ target, index }: { target: URLTestTarget; index: number }) {
+    const t = useTranslations('channel.form.urlTest');
+    const test = useTestChannelURL();
+    const result = test.data;
+    const failed = test.isError || result?.success === false;
+    const Icon = test.isPending ? Loader2 : test.isIdle ? Gauge : RefreshCw;
+    let label = t('test');
+    if (test.isPending) label = t('testing');
+    else if (result?.success) label = result.duration_ms === 0 ? '<1 ms' : `${result.duration_ms} ms`;
+    else if (failed) label = result?.timeout ? t('timeout') : t('failed');
+
+    return (
+        <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!target.url || test.isPending || (target.proxy_mode === 'pool' && !target.proxy_config_id) || !!customProxyURLError(target)}
+            onClick={() => test.mutate(target)}
+            title={t('hint')}
+            aria-label={t('label', { index: index + 1, result: label })}
+            className={cn('h-9 min-w-18 gap-1.5 rounded-xl text-xs tabular-nums',
+                result?.success && 'text-emerald-700 dark:text-emerald-400', failed && 'text-destructive')}
+        >
+            <Icon className={cn('size-3.5', test.isPending && 'animate-spin')} />
+            <span aria-live="polite">{label}</span>
+        </Button>
+    );
+}
+
 export function ChannelForm({
     formData,
     onFormDataChange,
@@ -112,6 +144,11 @@ export function ChannelForm({
     const inputRef = useRef<HTMLInputElement>(null);
 
     const fetchModel = useFetchModel();
+    const testProxy = {
+        proxy_mode: formData.proxy_mode,
+        proxy_config_id: formData.proxy_mode === 'pool' ? formData.proxy_config_id : null,
+        proxy_url: formData.proxy_mode === 'custom' ? formData.proxy_url.trim() : '',
+    };
 
     // 与后端 regexp2 的 ECMAScript 模式对齐：支持 (?i)(?s)(?m) 内联 flag。
     const matchRegexError = useMemo(() => {
@@ -173,9 +210,7 @@ export function ChannelForm({
                 keys: formData.keys
                     .filter((k) => k.channel_key.trim())
                     .map((k) => ({ enabled: k.enabled, channel_key: k.channel_key.trim() })),
-                proxy_mode: formData.proxy_mode,
-                proxy_config_id: formData.proxy_mode === 'pool' ? formData.proxy_config_id : null,
-                proxy_url: formData.proxy_mode === 'custom' ? formData.proxy_url.trim() : '',
+                ...testProxy,
                 model_list_path: modelListPath,
                 match_regex: formData.match_regex.trim() || null,
                 custom_header: formData.custom_header?.filter((h) => h.header_key.trim()) || [],
@@ -341,6 +376,11 @@ export function ChannelForm({
                                 placeholder={t('baseUrlUrl')}
                                 required={idx === 0}
                                 className="rounded-xl flex-1"
+                            />
+                            <URLTestButton
+                                key={JSON.stringify([u.url, testProxy])}
+                                index={idx}
+                                target={{ url: u.url.trim(), ...testProxy }}
                             />
                             <Button
                                 type="button"
