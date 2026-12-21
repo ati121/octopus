@@ -253,8 +253,11 @@ func (ra *relayAttempt) writePipelineStream(ctx context.Context, events streams.
 }
 
 func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
+	return withChannelLines(ctx, ra.channel, ra.pipelineHTTPAt)
+}
+
+func (ra *relayAttempt) pipelineHTTPAt(ctx context.Context, base string) (int, error) {
 	out := ra.outAdapter.(*axon.Outbound)
-	base := ra.channel.GetBaseUrl()
 	if err := out.Configure(base, ra.usedKey.ChannelKey); err != nil {
 		return 0, err
 	}
@@ -264,6 +267,9 @@ func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 	}
 	defer helper.TrackUpstream(client, base, ra.channel.UpstreamKeepAlive)()
 	managedClient := *client
+	if ra.channel.Lines != nil {
+		managedClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	}
 	transport := client.Transport
 	if transport == nil {
 		transport = http.DefaultTransport
@@ -275,14 +281,13 @@ func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 		transport = tracedTransport{base: transport, span: ra.span}
 	}
 	managedClient.Transport = observedTransport{base: transport, ra: ra}
-	budget := ra.attachFirstTokenBudget((&http.Request{}).WithContext(ctx))
-	budget = ra.attachRequestTimeout(budget)
+	ctx = ra.upstreamBudget(ctx, false)
 	defer ra.closeFirstTokenBudget()
 	var executor axonpipeline.Executor = httpclient.NewHttpClientWithClient(&managedClient)
 	if ra.channel.RequestZstd {
 		executor = zstdHTTPExecutor{executor}
 	}
-	return ra.runPipeline(budget.Context(), out, executor)
+	return ra.runPipeline(ctx, out, executor)
 }
 
 // Preserve retry-after as management metadata without parsing provider bodies.
@@ -292,6 +297,10 @@ type observedTransport struct {
 }
 
 func (t observedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.ra.channel.Lines != nil && req.Method == http.MethodPost {
+		// An idempotency header must not enable a transport replay of a generation.
+		req.GetBody = nil
+	}
 	if req.Header.Get("User-Agent") == "axonhub/1.0" {
 		req.Header.Set("User-Agent", "")
 	}

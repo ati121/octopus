@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/bestruirui/octopus/internal/failover"
 	"github.com/bestruirui/octopus/internal/transformer/outbound"
 )
 
@@ -131,6 +132,9 @@ type Channel struct {
 	Type              outbound.OutboundType `json:"type"`
 	Enabled           bool                  `json:"enabled" gorm:"default:true"`
 	BaseUrls          []BaseUrl             `json:"base_urls" gorm:"serializer:json"`
+	URLFailover       bool                  `json:"url_failover" gorm:"not null;default:false"`
+	ActiveURLIndex    int                   `json:"active_url_index" gorm:"-"`
+	Lines             *failover.State       `json:"-" gorm:"-"`
 	Keys              []ChannelKey          `json:"keys" gorm:"foreignKey:ChannelID"`
 	Model             string                `json:"model"`
 	CustomModel       string                `json:"custom_model"`
@@ -218,6 +222,7 @@ type ChannelUpdateRequest struct {
 	Type              *outbound.OutboundType `json:"type,omitempty"`
 	Enabled           *bool                  `json:"enabled,omitempty"`
 	BaseUrls          *[]BaseUrl             `json:"base_urls,omitempty"`
+	URLFailover       *bool                  `json:"url_failover,omitempty"`
 	Model             *string                `json:"model,omitempty"`
 	CustomModel       *string                `json:"custom_model,omitempty"`
 	ModelTypes        *ChannelModelTypes     `json:"model_types,omitempty"`
@@ -322,26 +327,58 @@ func NormalizeModelListPath(value string) (string, error) {
 }
 
 func (c *Channel) GetBaseUrl() string {
-	if c == nil || len(c.BaseUrls) == 0 {
-		return ""
-	}
-
-	bestURL := ""
-	bestDelay := 0
-	bestSet := false
-
-	for _, bu := range c.BaseUrls {
-		if bu.URL == "" {
-			continue
-		}
-		if !bestSet || bu.Delay < bestDelay {
-			bestURL = bu.URL
-			bestDelay = bu.Delay
-			bestSet = true
+	if c != nil {
+		for i := c.Lines.Current().Index; i < len(c.BaseUrls); i++ {
+			if base := strings.TrimSpace(c.BaseUrls[i].URL); base != "" {
+				return base
+			}
 		}
 	}
+	return ""
+}
 
-	return bestURL
+func (c *Channel) ValidateFailover() error {
+	if !c.URLFailover {
+		return nil
+	}
+	if len(c.BaseUrls) < 2 {
+		return fmt.Errorf("automatic failover requires a primary and at least one backup URL")
+	}
+	seen := make(map[string]bool)
+	for _, item := range c.BaseUrls {
+		u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(item.URL), "##"))
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
+			return fmt.Errorf("invalid failover URL")
+		}
+		u.Host = strings.ToLower(u.Host)
+		if port := u.Port(); port != "" {
+			n, err := strconv.ParseUint(port, 10, 16)
+			if err != nil || n == 0 {
+				return fmt.Errorf("invalid failover port")
+			}
+			if u.Scheme == "http" && n == 80 || u.Scheme == "https" && n == 443 {
+				u.Host = strings.TrimSuffix(u.Host, ":"+port)
+			}
+		}
+		key := strings.TrimRight(u.String(), "/")
+		if seen[key] {
+			return fmt.Errorf("duplicate failover URL")
+		}
+		seen[key] = true
+	}
+	enabled := 0
+	for _, key := range c.Keys {
+		if key.Enabled {
+			if strings.TrimSpace(key.ChannelKey) == "" {
+				return fmt.Errorf("empty failover API key")
+			}
+			enabled++
+		}
+	}
+	if enabled != 1 {
+		return fmt.Errorf("automatic failover requires one enabled API key")
+	}
+	return nil
 }
 
 func (c *Channel) GetChannelKey(opts ...ChannelKeySelectOptions) ChannelKey {

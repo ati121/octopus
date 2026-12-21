@@ -963,7 +963,17 @@
                 "label": "Test latency for URL {index}: {result}",
                 "hint": "Time one HEAD request from Octopus to the response headers using the current proxy settings. No API key needed. Click to retest."
             },
-            "baseUrlDelay": "Delay(ms)",
+            "primary": "Primary",
+            "backup": "Backup {index}",
+            "addBackup": "Add backup URL",
+            "selected": "Current",
+            "moveLine": "Drag to change priority",
+            "removeLine": "Remove URL",
+            "failover": "Automatic failover",
+            "failoverOff": "Only the primary URL is used. All URLs share one API key.",
+            "failoverOn": "Try the next URL if connection setup fails or exceeds 60 seconds. Check failed URLs every 60 seconds and switch back after 3 consecutive successes. HTTP status codes do not trigger failover.",
+            "failoverURLs": "Enter a primary URL and at least one distinct backup. Use http:// or https://.",
+            "failoverKey": "Automatic failover requires exactly one enabled API key.",
             "advanced": "Advanced Settings",
             "apiKey": "API Key",
             "customHeader": "Custom Headers",
@@ -1029,8 +1039,6 @@
             "matchRegexPlaceholder": "e.g. ^(gpt|claude)- , empty syncs everything",
             "matchRegexHint": "On auto sync or manual refresh, only upstream models matching this regex are kept; custom models are unaffected",
             "matchRegexInvalid": "Invalid regex",
-            "roundRobin": "Round Robin",
-            "roundRobinHint": "When enabled, keys rotate in order; otherwise the least recently used key is preferred.",
             "remark": "Remark"
         }
     },

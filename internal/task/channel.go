@@ -4,9 +4,11 @@ import (
 	"context"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/failover"
 	"github.com/bestruirui/octopus/internal/helper"
 	"github.com/bestruirui/octopus/internal/op"
 	"github.com/bestruirui/octopus/internal/utils/log"
+	"github.com/bestruirui/octopus/internal/utils/safe"
 )
 
 func ChannelKeepAliveTask() {
@@ -20,20 +22,33 @@ func ChannelKeepAliveTask() {
 	helper.WarmUpstreams(ctx, channels)
 }
 
-func ChannelBaseUrlDelayTask() {
-	log.Debugf("channel base url delay task started")
-	startTime := time.Now()
-	defer func() {
-		log.Debugf("channel base url delay task finished, update time: %s", time.Since(startTime))
-	}()
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	defer cancel()
-	channels, err := op.ChannelList(ctx)
+var recoverySlots = make(chan struct{}, 8)
+
+func ChannelRecoveryTask() {
+	channels, err := op.ChannelList(context.Background())
 	if err != nil {
-		log.Errorf("failed to list channels: %v", err)
+		log.Warnf("cannot list channels for line recovery: %v", err)
 		return
 	}
-	for _, channel := range channels {
-		helper.ChannelBaseUrlDelayUpdate(&channel, ctx)
+	for _, ch := range channels {
+		for i := 0; i < ch.ActiveURLIndex; i++ {
+			if !ch.Lines.Due(i, time.Now()) {
+				continue
+			}
+			select {
+			case recoverySlots <- struct{}{}:
+			default:
+				return
+			}
+			safe.Go("channel-line-recovery", func() {
+				defer func() { <-recoverySlots }()
+				ch.Lines.Probe(i, time.Now(), func() bool {
+					ctx, cancel := context.WithTimeout(context.Background(), failover.ConnectTimeout)
+					defer cancel()
+					client, err := helper.ChannelHTTPClientWithContext(ctx, &ch)
+					return err == nil && failover.Check(ctx, client, ch.BaseUrls[i].URL) == nil
+				})
+			})
+		}
 	}
 }

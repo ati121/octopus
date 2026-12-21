@@ -6,14 +6,58 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/db"
+	"github.com/bestruirui/octopus/internal/model"
+	"github.com/bestruirui/octopus/internal/op"
 	"github.com/gin-gonic/gin"
 )
+
+func TestChannelFailoverRejectsExtraKeysAndBadURLs(t *testing.T) {
+	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "lines.db"), false); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := op.InitCache(); err != nil {
+		t.Fatal(err)
+	}
+	ch := &model.Channel{Name: "ordinary", Enabled: true, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "test"}}}
+	if err := op.ChannelCreate(ch, t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct{ action, fields string }{
+		{"create", `"keys":[{"channel_key":"a"},{"channel_key":"b"}]`},
+		{"create", `"keys":[{"channel_key":"a"}],"round_robin":true`},
+		{"update", `"round_robin":true`},
+		{"update", `"keys_to_add":[{"channel_key":"another"}]`},
+		{"update", `"url_failover":true`},
+		{"update", `"url_failover":true,"base_urls":[{"url":"https://EXAMPLE.com/"},{"url":"https://example.com:443"}]`},
+		{"update", `"url_failover":true,"base_urls":[{"url":"https://a.example"},{"url":"http://b.example:70000"}]`},
+	} {
+		body := fmt.Sprintf(`{"id":%d,%s}`, ch.ID, tc.fields)
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/channel/"+tc.action, strings.NewReader(body))
+		if tc.action == "create" {
+			createChannel(c)
+		} else {
+			updateChannel(c)
+		}
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("%s %s: expected 400, got %d", tc.action, tc.fields, w.Code)
+		}
+	}
+	var saved model.Channel
+	if err := db.GetDB().Preload("Keys").First(&saved, ch.ID).Error; err != nil || saved.URLFailover || len(saved.Keys) != 1 || len(saved.BaseUrls) != 0 {
+		t.Fatalf("invalid edits reached storage: %v", err)
+	}
+}
 
 type channelURLTestResponse struct {
 	Data struct {

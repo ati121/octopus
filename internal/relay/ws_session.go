@@ -21,6 +21,8 @@ type wsConversationState struct {
 	RequestModel        string
 	ChannelID           int
 	ChannelKeyID        int
+	WSBase              string
+	WSSessionID         string
 	LastResponseID      string
 	ReplayWindowItems   json.RawMessage
 	Transcript          []transformerModel.Message
@@ -270,6 +272,8 @@ func cloneWSConversationState(state *wsConversationState) *wsConversationState {
 		RequestModel:        strings.TrimSpace(state.RequestModel),
 		ChannelID:           state.ChannelID,
 		ChannelKeyID:        state.ChannelKeyID,
+		WSBase:              state.WSBase,
+		WSSessionID:         state.WSSessionID,
 		LastResponseID:      strings.TrimSpace(state.LastResponseID),
 		ReplayWindowItems:   append(json.RawMessage(nil), state.ReplayWindowItems...),
 		Transcript:          cloneMessages(state.Transcript),

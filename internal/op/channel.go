@@ -4,16 +4,21 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	"github.com/bestruirui/octopus/internal/db"
+	"github.com/bestruirui/octopus/internal/failover"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/utils/cache"
 	"github.com/bestruirui/octopus/internal/utils/log"
 	"github.com/bestruirui/octopus/internal/utils/xstrings"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
+
+var ErrInvalidChannelLines = errors.New("invalid channel failover settings")
 
 var channelCache = cache.New[int, model.Channel](16)
 var channelKeyCache = cache.New[int, model.ChannelKey](16)
@@ -24,9 +29,25 @@ func ChannelList(ctx context.Context) ([]model.Channel, error) {
 	channels := make([]model.Channel, 0, channelCache.Len())
 	for _, channel := range channelCache.GetAll() {
 		normalizeChannelProxyFields(&channel)
+		channel.ActiveURLIndex = channel.Lines.Current().Index
 		channels = append(channels, channel)
 	}
 	return channels, nil
+}
+
+// Keep the current line on unrelated edits and cache refreshes. The pointer is
+// shared by all per-request channel snapshots; it is never saved or imported.
+func initChannelLines(ch *model.Channel, old model.Channel) {
+	ch.ActiveURLIndex, ch.Lines = 0, nil
+	if !ch.Enabled || !ch.URLFailover || ch.ValidateFailover() != nil {
+		return
+	}
+	if old.Lines != nil && slices.Equal(old.BaseUrls, ch.BaseUrls) && old.ProxyMode == ch.ProxyMode && old.ProxyURL == ch.ProxyURL &&
+		(old.ProxyConfigID == nil && ch.ProxyConfigID == nil || old.ProxyConfigID != nil && ch.ProxyConfigID != nil && *old.ProxyConfigID == *ch.ProxyConfigID) {
+		ch.Lines = old.Lines
+		return
+	}
+	ch.Lines = failover.New(len(ch.BaseUrls))
 }
 
 func normalizeChannelProxyFields(channel *model.Channel) {
@@ -50,6 +71,9 @@ func normalizeChannelProxyFields(channel *model.Channel) {
 func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 	if channel == nil {
 		return fmt.Errorf("channel is nil")
+	}
+	if err := channel.ValidateFailover(); err != nil {
+		return err
 	}
 	endpointPath, err := model.NormalizeEndpointPath(channel.EndpointPath)
 	if err != nil {
@@ -116,6 +140,7 @@ func ChannelCreate(channel *model.Channel, ctx context.Context) error {
 		return err
 	}
 	normalizeChannelProxyFields(channel)
+	initChannelLines(channel, model.Channel{})
 	channelCache.Set(channel.ID, *channel)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
@@ -155,23 +180,6 @@ func ChannelKeyUpdate(key model.ChannelKey) error {
 			channelKeyCacheNeedUpdate[key.ID] = struct{}{}
 			channelKeyCacheNeedUpdateLock.Unlock()
 			break
-		}
-		return ch
-	})
-	if !ok {
-		return fmt.Errorf("channel not found")
-	}
-	return nil
-}
-func ChannelBaseUrlUpdate(channelID int, baseUrl []model.BaseUrl) error {
-	_, ok := channelCache.UpdateIfPresent(channelID, func(ch model.Channel) model.Channel {
-		// Copy to decouple callers from internal cache storage.
-		if baseUrl == nil {
-			ch.BaseUrls = nil
-		} else {
-			cp := make([]model.BaseUrl, len(baseUrl))
-			copy(cp, baseUrl)
-			ch.BaseUrls = cp
 		}
 		return ch
 	})
@@ -227,6 +235,16 @@ func ChannelKeySaveDB(ctx context.Context) error {
 }
 
 func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model.Channel, error) {
+	return channelUpdate(req, ctx, false)
+}
+
+// ChannelUpdateManual preserves legacy keys, but the management API may only
+// add a key to a channel with no keys. Site projections use ChannelUpdate.
+func ChannelUpdateManual(req *model.ChannelUpdateRequest, ctx context.Context) (*model.Channel, error) {
+	return channelUpdate(req, ctx, true)
+}
+
+func channelUpdate(req *model.ChannelUpdateRequest, ctx context.Context, manual bool) (*model.Channel, error) {
 	existingChannel, ok := channelCache.Get(req.ID)
 	if !ok {
 		return nil, fmt.Errorf("channel not found")
@@ -251,6 +269,18 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 	}()
 
+	if manual && len(req.KeysToAdd) != 0 {
+		var current model.Channel
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Select("id").Preload("Keys").First(&current, req.ID).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		if len(current.Keys) > 0 || len(req.KeysToAdd) > 1 {
+			tx.Rollback()
+			return nil, fmt.Errorf("%w: only one API key is allowed", ErrInvalidChannelLines)
+		}
+	}
+
 	var selectFields []string
 	updates := model.Channel{ID: req.ID}
 
@@ -269,6 +299,10 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 	if req.BaseUrls != nil {
 		selectFields = append(selectFields, "base_urls")
 		updates.BaseUrls = *req.BaseUrls
+	}
+	if req.URLFailover != nil {
+		selectFields = append(selectFields, "url_failover")
+		updates.URLFailover = *req.URLFailover
 	}
 	if req.Model != nil {
 		selectFields = append(selectFields, "model")
@@ -474,6 +508,18 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 		}
 	}
 
+	if req.URLFailover != nil || req.BaseUrls != nil || len(req.KeysToAdd)+len(req.KeysToUpdate)+len(req.KeysToDelete) > 0 {
+		// Check the effective address and key set after applying partial edits.
+		var saved model.Channel
+		if err := tx.Preload("Keys").First(&saved, req.ID).Error; err != nil {
+			tx.Rollback()
+			return nil, err
+		}
+		if err := saved.ValidateFailover(); err != nil {
+			tx.Rollback()
+			return nil, fmt.Errorf("%w: %v", ErrInvalidChannelLines, err)
+		}
+	}
 	if err := tx.Commit().Error; err != nil {
 		return nil, fmt.Errorf("failed to commit transaction: %w", err)
 	}
@@ -492,6 +538,7 @@ func ChannelUpdate(req *model.ChannelUpdateRequest, ctx context.Context) (*model
 			log.Warnf("failed to append re-enabled channel %d to group tails: %v", req.ID, err)
 		}
 	}
+	channel.ActiveURLIndex = channel.Lines.Current().Index
 	return &channel, nil
 }
 
@@ -511,6 +558,7 @@ func ChannelEnabled(id int, enabled bool, ctx context.Context) error {
 	wasDisabled := !oldChannel.Enabled && enabled
 	oldChannel.Enabled = enabled
 	normalizeChannelProxyFields(&oldChannel)
+	initChannelLines(&oldChannel, oldChannel)
 	channelCache.Set(id, oldChannel)
 	resetBalancerStateForChannel(id)
 	if wasDisabled {
@@ -841,6 +889,7 @@ func ChannelGet(id int, ctx context.Context) (*model.Channel, error) {
 		return nil, fmt.Errorf("channel not found")
 	}
 	normalizeChannelProxyFields(&channel)
+	channel.ActiveURLIndex = channel.Lines.Current().Index
 	return &channel, nil
 }
 
@@ -885,6 +934,8 @@ func ChannelGetByName(name string, ctx context.Context) (*model.Channel, error) 
 
 	normalizeChannelProxyFields(&channel)
 	channel.Stats = nil
+	old, _ := channelCache.Get(channel.ID)
+	initChannelLines(&channel, old)
 	channelCache.Set(channel.ID, channel)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {
@@ -903,6 +954,7 @@ func channelRefreshCache(ctx context.Context) error {
 		log.Warnf("failed to get channels: %v", err)
 		return err
 	}
+	previous := channelCache.GetAll()
 	channelCache.Clear()
 	channelKeyCache.Clear()
 	channelKeyCacheNeedUpdateLock.Lock()
@@ -910,6 +962,7 @@ func channelRefreshCache(ctx context.Context) error {
 	channelKeyCacheNeedUpdateLock.Unlock()
 	for _, channel := range channels {
 		normalizeChannelProxyFields(&channel)
+		initChannelLines(&channel, previous[channel.ID])
 		channelCache.Set(channel.ID, channel)
 		for _, k := range channel.Keys {
 			if k.ID != 0 {
@@ -921,7 +974,8 @@ func channelRefreshCache(ctx context.Context) error {
 }
 
 func channelRefreshCacheByID(id int, ctx context.Context) error {
-	if old, ok := channelCache.Get(id); ok {
+	old, ok := channelCache.Get(id)
+	if ok {
 		for _, k := range old.Keys {
 			if k.ID != 0 {
 				channelKeyCache.Del(k.ID)
@@ -936,6 +990,7 @@ func channelRefreshCacheByID(id int, ctx context.Context) error {
 	}
 	normalizeChannelProxyFields(&channel)
 	channel.Stats = nil
+	initChannelLines(&channel, old)
 	channelCache.Set(channel.ID, channel)
 	for _, k := range channel.Keys {
 		if k.ID != 0 {

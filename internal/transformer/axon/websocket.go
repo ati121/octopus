@@ -21,9 +21,14 @@ type WebSocketTransport struct {
 	executor *responses.WebSocketExecutor
 }
 
+type webSocketPoolKey struct {
+	scope string
+	proxy httpclient.ProxyConfig
+}
+
 var (
 	transportMu     sync.Mutex
-	transportByChan = map[string]*WebSocketTransport{}
+	transportByChan = map[webSocketPoolKey]*WebSocketTransport{}
 )
 
 // WebSocketTransportFor returns a process-wide transport for one channel key.
@@ -35,12 +40,16 @@ func WebSocketTransportFor(scope string, proxy *httpclient.ProxyConfig) (*WebSoc
 	}
 	transportMu.Lock()
 	defer transportMu.Unlock()
-	if existing, ok := transportByChan[scope]; ok {
+	key := webSocketPoolKey{scope: scope}
+	if proxy != nil {
+		key.proxy = *proxy
+	}
+	if existing, ok := transportByChan[key]; ok {
 		return existing, nil
 	}
 	inner := httpclient.NewHttpClientWithProxy(proxy)
 	transport := &WebSocketTransport{executor: responses.NewWebSocketExecutor(inner)}
-	transportByChan[scope] = transport
+	transportByChan[key] = transport
 	return transport, nil
 }
 
@@ -78,7 +87,7 @@ func CloseAllWebSocketTransports() {
 	for _, transport := range transportByChan {
 		transports = append(transports, transport)
 	}
-	transportByChan = map[string]*WebSocketTransport{}
+	transportByChan = map[webSocketPoolKey]*WebSocketTransport{}
 	transportMu.Unlock()
 	for _, transport := range transports {
 		_ = transport.Close()

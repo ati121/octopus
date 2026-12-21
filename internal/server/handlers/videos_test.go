@@ -129,6 +129,43 @@ func videoLogEvent(t *testing.T, events <-chan model.RelayLog) model.RelayLog {
 	}
 }
 
+func TestVideoFailoverBindsActualNode(t *testing.T) {
+	var creates, queries atomic.Int32
+	f := setupVideos(t, func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/videos":
+			creates.Add(1)
+			w.WriteHeader(http.StatusAccepted)
+			io.WriteString(w, `{"id":"backup-task","status":"queued"}`)
+		case "GET /v1/videos/backup-task":
+			queries.Add(1)
+			io.WriteString(w, `{"id":"backup-task","status":"completed"}`)
+		default:
+			t.Error("unexpected video request")
+		}
+	}, outbound.OutboundTypeOpenAIChat)
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	ch, err := op.ChannelUpdate(&model.ChannelUpdateRequest{
+		ID: f.channel.ID, URLFailover: new(true), BaseUrls: &[]model.BaseUrl{{URL: closed.URL}, f.channel.BaseUrls[0]},
+		KeysToUpdate: []model.ChannelKeyUpdateRequest{{ID: f.channel.Keys[1].ID, Enabled: new(false)}},
+	}, t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.request(t, f.owner, "POST", "/v1/videos", videoBody, nil, 202)
+	if ch.Lines.Current().Index != 1 {
+		t.Fatal("expected video submission to use standby")
+	}
+	for i := 1; i <= 3; i++ {
+		ch.Lines.Probe(0, time.Now().Add(time.Duration(i)*time.Minute), func() bool { return true })
+	}
+	f.request(t, f.owner, "GET", "/v1/videos/backup-task", "", nil, 200)
+	if ch.Lines.Current().Index != 0 || creates.Load() != 1 || queries.Load() != 1 {
+		t.Fatal("task was lost or replayed on failback")
+	}
+}
+
 func TestVideoLogFollowsGeneration(t *testing.T) {
 	const path = "/v1/videos/private.video-1"
 	var submissions, queries atomic.Int32

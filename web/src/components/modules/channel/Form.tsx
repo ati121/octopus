@@ -15,7 +15,8 @@ import { useTranslations } from 'next-intl';
 import { RedactModeSelect } from './RedactModeSelect';
 import { TransportSwitch } from './TransportSwitch';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Gauge, Loader2, RefreshCw, X, Plus } from 'lucide-react';
+import { Gauge, GripVertical, Loader2, RefreshCw, X, Plus } from 'lucide-react';
+import { DragDropContext, Draggable, Droppable, type DropResult } from '@hello-pangea/dnd';
 import { cn } from '@/lib/utils';
 import { CHANNEL_TYPE_OPTIONS, ModelBadge } from './ModelBadge';
 
@@ -52,11 +53,12 @@ export interface ChannelFormData {
     skip_health_probe: boolean;
     auto_group: AutoGroupType;
     match_regex: string;
-    round_robin: boolean;
+    url_failover: boolean;
 }
 
 export interface ChannelFormProps {
     formData: ChannelFormData;
+    activeURLIndex?: number;
     onFormDataChange: (data: ChannelFormData) => void;
     onSubmit: (event: React.FormEvent<HTMLFormElement>) => void;
     isPending: boolean;
@@ -75,6 +77,22 @@ import {
 } from "@/components/ui/accordion";
 
 type URLTestTarget = Pick<ChannelFormData, 'proxy_mode' | 'proxy_config_id' | 'proxy_url'> & { url: string };
+
+function validFailoverURLs(urls: Channel['base_urls']) {
+    const seen = new Set<string>();
+    for (const { url } of urls) {
+        try {
+            const raw = url.trim().replace(/##$/, '');
+            if (!/^https?:\/\/[^/]/i.test(raw)) return false;
+            const address = new URL(raw);
+            if (address.port === '0' || address.username || address.password || address.hash) return false;
+            seen.add(address.href.replace(/\/+$/, ''));
+        } catch {
+            return false;
+        }
+    }
+    return seen.size >= 2 && seen.size === urls.length;
+}
 
 function URLTestButton({ target, index }: { target: URLTestTarget; index: number }) {
     const t = useTranslations('channel.form.urlTest');
@@ -107,6 +125,7 @@ function URLTestButton({ target, index }: { target: URLTestTarget; index: number
 
 export function ChannelForm({
     formData,
+    activeURLIndex = 0,
     onFormDataChange,
     onSubmit,
     isPending,
@@ -142,6 +161,9 @@ export function ChannelForm({
         : [];
     const [inputValue, setInputValue] = useState('');
     const inputRef = useRef<HTMLInputElement>(null);
+    // Keep drag handles and the per-URL test state attached to the same row.
+    const [lineIds, setLineIds] = useState(() => Array.from({ length: Math.max(1, formData.base_urls.length) }, (_, i) => i));
+    const nextLineId = useRef(lineIds.length);
 
     const fetchModel = useFetchModel();
     const testProxy = {
@@ -206,7 +228,7 @@ export function ChannelForm({
         fetchModel.mutate(
             {
                 type: formData.type,
-                base_urls: formData.base_urls,
+                base_urls: [formData.base_urls[activeURLIndex] ?? formData.base_urls[0]],
                 keys: formData.keys
                     .filter((k) => k.channel_key.trim())
                     .map((k) => ({ enabled: k.enabled, channel_key: k.channel_key.trim() })),
@@ -257,13 +279,6 @@ export function ChannelForm({
         }
     };
 
-    const handleAddKey = () => {
-        onFormDataChange({
-            ...formData,
-            keys: [...formData.keys, { enabled: true, channel_key: '' }],
-        });
-    };
-
     const handleUpdateKey = (idx: number, patch: Partial<ChannelKeyFormItem>) => {
         const next = formData.keys.map((k, i) => (i === idx ? { ...k, ...patch } : k));
         onFormDataChange({ ...formData, keys: next });
@@ -276,12 +291,29 @@ export function ChannelForm({
         onFormDataChange({ ...formData, keys: next });
     };
 
-    const handleAddBaseUrl = () => {
+    const handleAddBaseUrl = (enabled = formData.url_failover) => {
+        setLineIds([...lineIds, nextLineId.current++]);
         onFormDataChange({
             ...formData,
+            url_failover: enabled,
             base_urls: [...(formData.base_urls ?? []), { url: '', delay: 0 }],
         });
     };
+
+    const reorderURLs = ({ source, destination }: DropResult) => {
+        if (!destination || source.index === destination.index) return;
+        const next = [...formData.base_urls];
+        const [moved] = next.splice(source.index, 1);
+        next.splice(destination.index, 0, moved);
+        const ids = [...lineIds];
+        const [id] = ids.splice(source.index, 1);
+        ids.splice(destination.index, 0, id);
+        setLineIds(ids);
+        onFormDataChange({ ...formData, base_urls: next });
+    };
+
+    const invalidLines = formData.url_failover && !validFailoverURLs(formData.base_urls);
+    const invalidKey = formData.url_failover && (!effectiveKey || formData.keys.filter(k => k.enabled).length !== 1);
 
     const handleUpdateBaseUrl = (idx: number, patch: Partial<Channel['base_urls'][number]>) => {
         const next = (formData.base_urls ?? []).map((u, i) => (i === idx ? { ...u, ...patch } : u));
@@ -291,7 +323,8 @@ export function ChannelForm({
     const handleRemoveBaseUrl = (idx: number) => {
         const curr = formData.base_urls ?? [];
         if (curr.length <= 1) return;
-        onFormDataChange({ ...formData, base_urls: curr.filter((_, i) => i !== idx) });
+        setLineIds(lineIds.filter((_, i) => i !== idx));
+        onFormDataChange({ ...formData, url_failover: curr.length > 2 && formData.url_failover, base_urls: curr.filter((_, i) => i !== idx) });
     };
 
     const handleAddHeader = () => {
@@ -358,71 +391,89 @@ export function ChannelForm({
                         type="button"
                         variant="ghost"
                         size="sm"
-                        onClick={handleAddBaseUrl}
+                        onClick={() => handleAddBaseUrl()}
                         className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
                     >
                         <Plus className="h-3 w-3 mr-1" />
-                        {t('add')}
+                        {t('addBackup')}
                     </Button>
                 </div>
-                <div className="space-y-2">
-                    {(formData.base_urls ?? []).map((u, idx) => (
-                        <div key={`baseurl-${idx}`} className="flex items-center gap-2">
-                            <Input
-                                id={`${idPrefix}-base-${idx}`}
-                                type="url"
-                                value={u.url}
-                                onChange={(e) => handleUpdateBaseUrl(idx, { url: e.target.value })}
-                                placeholder={t('baseUrlUrl')}
-                                required={idx === 0}
-                                className="rounded-xl flex-1"
-                            />
-                            <URLTestButton
-                                key={JSON.stringify([u.url, testProxy])}
-                                index={idx}
-                                target={{ url: u.url.trim(), ...testProxy }}
-                            />
-                            <Button
-                                type="button"
-                                variant="ghost"
-                                size="sm"
-                                onClick={() => handleRemoveBaseUrl(idx)}
-                                disabled={(formData.base_urls ?? []).length <= 1}
-                                className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive disabled:opacity-40 hover:bg-transparent"
-                                title="Remove"
-                            >
-                                <X className="h-4 w-4" />
-                            </Button>
-                        </div>
-                    ))}
+                <DragDropContext onDragEnd={reorderURLs}>
+                    <Droppable droppableId={`${idPrefix}-lines`}>
+                        {drop => (
+                            <div ref={drop.innerRef} {...drop.droppableProps}>
+                                {formData.base_urls.map((u, idx) => {
+                                    const label = idx ? t('backup', { index: idx }) : t('primary');
+                                    const multiple = formData.base_urls.length > 1;
+                                    return (
+                                        <Draggable key={lineIds[idx]} draggableId={`${idPrefix}-line-${lineIds[idx]}`} index={idx} isDragDisabled={!multiple}>
+                                            {(drag, state) => (
+                                                <div ref={drag.innerRef} {...drag.draggableProps} className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 rounded-xl py-1', state.isDragging && 'bg-card shadow-md')}>
+                                                    <div {...drag.dragHandleProps} aria-label={multiple ? t('moveLine') : undefined} className="flex w-full items-center gap-1 text-xs text-muted-foreground sm:w-20">
+                                                        {multiple && <GripVertical className="size-4" />}
+                                                        <span>{label}</span>
+                                                    </div>
+                                                    <Input
+                                                        id={`${idPrefix}-base-${idx}`}
+                                                        aria-label={label}
+                                                        type="url"
+                                                        value={u.url}
+                                                        onChange={(e) => handleUpdateBaseUrl(idx, { url: e.target.value, delay: 0 })}
+                                                        placeholder={t('baseUrlUrl')}
+                                                        required={idx === 0 || formData.url_failover}
+                                                        className="rounded-xl flex-1"
+                                                    />
+                                                    <URLTestButton
+                                                        key={JSON.stringify([u.url, testProxy])}
+                                                        index={idx}
+                                                        target={{ url: u.url.trim(), ...testProxy }}
+                                                    />
+                                                    {multiple && (
+                                                        <Button
+                                                            type="button"
+                                                            variant="ghost"
+                                                            size="sm"
+                                                            onClick={() => handleRemoveBaseUrl(idx)}
+                                                            className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent"
+                                                            title={t('removeLine')}
+                                                        >
+                                                            <X className="h-4 w-4" />
+                                                        </Button>
+                                                    )}
+                                                </div>
+                                            )}
+                                        </Draggable>
+                                    );
+                                })}
+                                {drop.placeholder}
+                            </div>
+                        )}
+                    </Droppable>
+                </DragDropContext>
+                <div className="rounded-xl bg-muted/40 px-3 py-2">
+                    <label className="flex cursor-pointer items-center justify-between gap-2 text-sm font-medium">
+                        {t('failover')}
+                        <Switch
+                            aria-label={t('failover')}
+                            checked={formData.url_failover}
+                            onCheckedChange={checked => {
+                                if (checked && formData.base_urls.length < 2) handleAddBaseUrl(true);
+                                else onFormDataChange({ ...formData, url_failover: checked });
+                            }}
+                        />
+                    </label>
+                    <p className="mt-1 text-xs leading-relaxed text-muted-foreground">{t(formData.url_failover ? 'failoverOn' : 'failoverOff')}</p>
+                    {invalidLines && <p className="mt-1 text-xs text-destructive">{t('failoverURLs')}</p>}
                 </div>
             </div>
 
             <div className="space-y-2">
                 <div className="flex items-center justify-between">
                     <label className="text-sm font-medium text-card-foreground">
-                        {t('apiKey')} {formData.keys.length > 0 ? `(${formData.keys.length})` : ''}
+                        {t('apiKey')}
                     </label>
-                    <div className="flex items-center gap-3">
-                        <label className="flex items-center gap-1.5 cursor-pointer" title={t('roundRobinHint')}>
-                            <Switch
-                                checked={formData.round_robin}
-                                onCheckedChange={(checked) => onFormDataChange({ ...formData, round_robin: checked })}
-                            />
-                            <span className="text-xs text-muted-foreground">{t('roundRobin')}</span>
-                        </label>
-                        <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={handleAddKey}
-                            className="h-6 px-2 text-xs text-muted-foreground/70 hover:text-muted-foreground hover:bg-transparent"
-                        >
-                            <Plus className="h-3 w-3 mr-1" />
-                            {t('add')}
-                        </Button>
-                    </div>
                 </div>
+                {invalidKey && <p className="text-xs text-destructive">{t('failoverKey')}</p>}
                 <div className="space-y-2">
                     {(formData.keys ?? []).map((k, idx) => (
                         <div key={k.id ?? `new-${idx}`} className="flex items-center gap-2">
@@ -445,17 +496,16 @@ export function ChannelForm({
                                 checked={k.enabled}
                                 onCheckedChange={(checked) => handleUpdateKey(idx, { enabled: checked })}
                             />
-                            <Button
+                            {formData.keys.length > 1 && <Button
                                 type="button"
                                 variant="ghost"
                                 size="sm"
                                 onClick={() => handleRemoveKey(idx)}
-                                disabled={(formData.keys ?? []).length <= 1}
                                 className="h-8 w-8 p-0 rounded-xl text-muted-foreground hover:text-destructive hover:bg-transparent disabled:opacity-40"
                                 title="Remove"
                             >
                                 <X className="h-4 w-4" />
-                            </Button>
+                            </Button>}
                         </div>
                     ))}
                 </div>
@@ -779,7 +829,7 @@ export function ChannelForm({
                 )}
                 <Button
                     type="submit"
-                    disabled={isPending || invalidModelListPath}
+                    disabled={isPending || invalidModelListPath || invalidLines || invalidKey}
                     className="w-full sm:flex-1 rounded-2xl h-12"
                 >
                     {isPending ? pendingText : submitText}

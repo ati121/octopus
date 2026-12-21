@@ -232,6 +232,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		}
 
 		lastErr = fmt.Errorf("channel %s failed: %v", channel.Name, fwdErr)
+		if errors.Is(fwdErr, errSubmitted) {
+			break
+		}
 	}
 
 	// 所有通道都失败

@@ -963,7 +963,17 @@
                 "label": "测试第 {index} 个地址的延迟：{result}",
                 "hint": "从 Octopus 按当前代理设置发送一次 HEAD 请求，测量收到响应头的耗时。无需 API Key，点击可重测。"
             },
-            "baseUrlDelay": "延迟(ms)",
+            "primary": "主线路",
+            "backup": "备用 {index}",
+            "addBackup": "添加备用线路",
+            "selected": "当前线路",
+            "moveLine": "拖动调整线路优先级",
+            "removeLine": "移除线路",
+            "failover": "自动故障转移",
+            "failoverOff": "仅使用主线路。所有线路共用同一个 API Key。",
+            "failoverOn": "建连失败或超过 60 秒时按顺序切换。每 60 秒检测故障线路，连续 3 次成功后回切。HTTP 状态码不触发切换。",
+            "failoverURLs": "请填写主线路和至少一条不同的备用线路，地址以 http:// 或 https:// 开头。",
+            "failoverKey": "自动故障转移需要且只能启用一个 API Key。",
             "advanced": "高级设置",
             "apiKey": "API Key",
             "customHeader": "自定义 Header",
@@ -1029,8 +1039,6 @@
             "matchRegexPlaceholder": "例：^(gpt|claude)- ，留空同步全部",
             "matchRegexHint": "开启自动同步或点击刷新时，只保留匹配该正则的上游模型；自定义模型不受影响",
             "matchRegexInvalid": "正则无效",
-            "roundRobin": "轮询",
-            "roundRobinHint": "开启后同一渠道内多个 API Key 轮流使用；关闭则优先使用最久未使用的 Key",
             "remark": "备注"
         }
     },

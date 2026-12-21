@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/model"
@@ -70,7 +71,7 @@ func originalVideoRoute(ctx context.Context, task *model.VideoTask) *videoRoute 
 			continue
 		}
 		for _, base := range ch.BaseUrls {
-			route := newVideoRoute(ch, key, base.URL, task.UpstreamModel)
+			route := newVideoRoute(ch, key, strings.TrimSpace(base.URL), task.UpstreamModel)
 			if route.fingerprint() == task.RouteHash {
 				return &route
 			}

@@ -240,8 +240,31 @@ type videoSubmission struct {
 }
 
 func (route videoRoute) create(c *gin.Context, input *axon.VideoInput, metrics *RelayMetrics) (*videoSubmission, int, error) {
-	ctx, cancel := context.WithTimeoutCause(c.Request.Context(), time.Duration(relayRequestTimeoutSeconds())*time.Second, errRequestTimeout)
-	defer cancel()
+	var submission *videoSubmission
+	status, err := withChannelLines(c.Request.Context(), route.channel, func(ctx context.Context, base string) (int, error) {
+		route.base = base
+		var status int
+		var err error
+		submission, status, err = route.createAt(ctx, c, input, metrics)
+		return status, err
+	})
+	if err != nil && status == 0 {
+		status = http.StatusBadGateway
+	}
+	return submission, status, err
+}
+
+func (route videoRoute) createAt(ctx context.Context, c *gin.Context, input *axon.VideoInput, metrics *RelayMetrics) (*videoSubmission, int, error) {
+	timeout := time.Duration(relayRequestTimeoutSeconds()) * time.Second
+	if route.channel.Lines != nil {
+		budget := responseBudget(ctx, timeout, errRequestTimeout, false)
+		defer budget.close()
+		ctx = budget.ctx
+	} else {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, timeout, errRequestTimeout)
+		defer cancel()
+	}
 	out, err := openai.NewOutboundTransformer(route.base, route.key.ChannelKey)
 	if err != nil {
 		return nil, 500, errors.New("invalid video channel")

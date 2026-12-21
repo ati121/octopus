@@ -111,7 +111,8 @@ export type Channel = {
     endpoint_path?: string;
     model_list_path?: string;
     match_regex?: string | null;
-    round_robin: boolean;
+    url_failover: boolean;
+    active_url_index: number;
     managed: boolean;
     managed_source?: ManagedChannelSource | null;
     stats: StatsChannel;
@@ -152,7 +153,7 @@ export type CreateChannelRequest = {
     endpoint_path?: string;
     model_list_path?: string;
     match_regex?: string | null;
-    round_robin?: boolean;
+    url_failover?: boolean;
 };
 
 /**
@@ -183,7 +184,7 @@ export type UpdateChannelRequest = {
     endpoint_path?: string;
     model_list_path?: string;
     match_regex?: string | null;
-    round_robin?: boolean;
+    url_failover?: boolean;
     // keys diff
     keys_to_add?: Array<Pick<ChannelKey, 'enabled' | 'channel_key' | 'remark'>>;
     keys_to_update?: Array<{ id: number; enabled?: boolean; channel_key?: string; remark?: string }>;
@@ -237,6 +238,8 @@ export function useChannelList() {
                 managed: item.managed ?? false,
                 managed_source: item.managed_source ?? null,
                 base_urls: item.base_urls ?? [],
+                url_failover: item.url_failover === true,
+                active_url_index: item.url_failover ? (item.active_url_index ?? 0) : 0,
                 custom_header: item.custom_header ?? [],
                 ws_mode: item.ws_mode ?? 'inherit',
                 redact_mode: item.redact_mode ?? 'inherit',

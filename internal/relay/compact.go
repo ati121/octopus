@@ -2,6 +2,7 @@ package relay
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -160,7 +161,7 @@ func HandleResponsesCompact(c *gin.Context) {
 				success = true
 				break
 			}
-			if !isRetryableStatus(statusCode) {
+			if errors.Is(attemptErr, errSubmitted) || !isRetryableStatus(statusCode) {
 				break
 			}
 		}
@@ -185,6 +186,9 @@ func HandleResponsesCompact(c *gin.Context) {
 		lastErr = attemptErr
 		lastStatusCode = statusCode
 		lastRetryAfter = retryAfter
+		if errors.Is(attemptErr, errSubmitted) {
+			break
+		}
 	}
 
 	metrics.SaveWithChannelStats(c.Request.Context(), false, lastErr, iter.Attempts(), false)

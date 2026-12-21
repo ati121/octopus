@@ -59,8 +59,13 @@ export function Card({ channel, stats, layout = 'grid' }: { channel: Channel; st
                                 </TooltipTrigger>
                                 <TooltipContent key={channel.name}>{channel.name}</TooltipContent>
                             </Tooltip>
-                            {channel.managed || channel.request_zstd || channel.upstream_keep_alive || channel.redact_mode === 'on' || channel.redact_mode === 'off' ? (
+                            {channel.active_url_index > 0 || channel.managed || channel.request_zstd || channel.upstream_keep_alive || channel.redact_mode === 'on' || channel.redact_mode === 'off' ? (
                                 <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                    {channel.active_url_index > 0 && (
+                                        <span className="inline-flex rounded-full border border-orange-500/30 bg-orange-500/10 px-2 py-0.5 text-[10px] font-medium text-orange-700 dark:text-orange-300">
+                                            {tForm('backup', { index: channel.active_url_index })}
+                                        </span>
+                                    )}
                                     {channel.managed ? (
                                         <span className="inline-flex rounded-full border border-amber-500/30 bg-amber-500/10 px-2 py-0.5 text-[10px] font-medium text-amber-700 dark:text-amber-300">
                                             站点投影

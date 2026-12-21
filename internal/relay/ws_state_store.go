@@ -168,7 +168,7 @@ func estimateWSConversationStateSize(state *wsConversationState) int64 {
 	if state == nil {
 		return 0
 	}
-	size := len(state.DownstreamSessionID) + len(state.RequestModel) + len(state.LastResponseID) + len(state.ReplayWindowItems)
+	size := len(state.DownstreamSessionID) + len(state.RequestModel) + len(state.LastResponseID) + len(state.ReplayWindowItems) + len(state.WSBase) + len(state.WSSessionID)
 	for _, alias := range state.ReplayAliases {
 		size += len(alias)
 	}

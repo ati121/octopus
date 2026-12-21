@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +14,46 @@ import (
 	"gorm.io/gorm/logger"
 )
 
+func TestChannelFailoverMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old-channel.db")
+	open := func() *gorm.DB {
+		t.Helper()
+		store, err := gorm.Open(sqlite.Open(path), &gorm.Config{Logger: logger.Discard})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return store
+	}
+	store := open()
+	for _, query := range []string{
+		`CREATE TABLE channels (id INTEGER PRIMARY KEY, name TEXT, base_urls TEXT, round_robin numeric)`,
+		`INSERT INTO channels VALUES (1, 'legacy', '[{"url":"http://100.64.0.1/v1","delay":800},{"url":"https://backup.example/v1","delay":5}]', 1)`,
+	} {
+		if err := store.Exec(query).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.AutoMigrate(&model.Channel{}); err != nil {
+		t.Fatal(err)
+	}
+	var ch model.Channel
+	if err := store.First(&ch, 1).Error; err != nil || ch.URLFailover || !ch.RoundRobin || ch.GetBaseUrl() != "http://100.64.0.1/v1" {
+		t.Fatalf("legacy settings changed: %v", err)
+	}
+	if err := store.Model(&ch).Update("url_failover", true).Error; err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, _ := store.DB()
+	sqlDB.Close()
+	store = open()
+	sqlDB, _ = store.DB()
+	defer sqlDB.Close()
+	var saved model.Channel
+	if err := store.First(&saved, 1).Error; err != nil || !saved.URLFailover || len(saved.BaseUrls) != 2 || store.Migrator().HasColumn("channels", "active_url_index") {
+		t.Fatalf("failed to persist only the configured state: %v", err)
+	}
+}
+
 // sqlCaptureLogger 记下 GORM 发出的所有 SQL，用于断言 schema 变更路径上没有
 // 触发 glebarez 的 recreateTable（即 CREATE TABLE relay_logs__temp 那条特征）。
 type sqlCaptureLogger struct {
@@ -20,7 +61,7 @@ type sqlCaptureLogger struct {
 	statements []string
 }
 
-func (l *sqlCaptureLogger) LogMode(logger.LogLevel) logger.Interface { return l }
+func (l *sqlCaptureLogger) LogMode(logger.LogLevel) logger.Interface      { return l }
 func (l *sqlCaptureLogger) Info(context.Context, string, ...interface{})  {}
 func (l *sqlCaptureLogger) Warn(context.Context, string, ...interface{})  {}
 func (l *sqlCaptureLogger) Error(context.Context, string, ...interface{}) {}

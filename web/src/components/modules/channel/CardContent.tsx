@@ -68,9 +68,10 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         skip_health_probe: channel.skip_health_probe,
         auto_group: channel.auto_group,
         match_regex: channel.match_regex ?? '',
-        round_robin: channel.round_robin || false,
+        url_failover: channel.url_failover,
     });
     const t = useTranslations('channel.detail');
+    const tForm = useTranslations('channel.form');
     const tProxy = useTranslations('proxyPool');
 
     const currentView = isEditing ? 'editing' : 'viewing';
@@ -125,7 +126,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
         if ((formData.redact_mode ?? 'inherit') !== (channel.redact_mode ?? 'inherit')) req.redact_mode = formData.redact_mode;
         if (formData.request_zstd !== channel.request_zstd) req.request_zstd = formData.request_zstd;
         if (formData.upstream_keep_alive !== channel.upstream_keep_alive) req.upstream_keep_alive = formData.upstream_keep_alive;
-        if ((formData.round_robin ?? false) !== (channel.round_robin ?? false)) req.round_robin = formData.round_robin;
+        if (formData.url_failover !== channel.url_failover) req.url_failover = formData.url_failover;
 
         if (!headersEqual(formData.custom_header, channel.custom_header)) {
             req.custom_header = (formData.custom_header ?? [])
@@ -371,26 +372,20 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                                     <h4 className="flex items-center gap-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider">
                                         <Globe className="size-3.5" />
                                         {t('sections.baseUrls')}
+                                        {channel.url_failover && <Badge variant="secondary">{tForm('failover')}</Badge>}
                                     </h4>
                                     <div className="rounded-2xl border bg-card overflow-hidden">
                                         {channel.base_urls?.map((url, i) => (
                                             <div key={i} className="flex items-center justify-between p-3 sm:p-4 border-b last:border-0 hover:bg-accent/5 transition-colors">
                                                 <div className="flex flex-col gap-1 min-w-0">
+                                                    <span className="text-xs text-muted-foreground">{i === 0 ? tForm('primary') : tForm('backup', { index: i })}</span>
                                                     <span className="font-mono text-sm truncate select-all">{url.url}</span>
                                                 </div>
-                                                <Badge
-                                                    variant="secondary"
-                                                    className={cn(
-                                                        "h-5 px-1.5 text-xs",
-                                                        url.delay < 300
-                                                            ? "bg-green-500/15 text-green-700 dark:text-green-400"
-                                                            : url.delay < 1000
-                                                                ? "bg-orange-500/15 text-orange-700 dark:text-orange-400"
-                                                                : "bg-red-500/15 text-red-700 dark:text-red-400"
-                                                    )}
-                                                >
-                                                    {url.delay}ms
-                                                </Badge>
+                                                {channel.enabled && i === channel.active_url_index && (
+                                                    <Badge variant="secondary" className={cn('ml-2 shrink-0', i ? 'bg-orange-500/15 text-orange-700 dark:text-orange-400' : 'bg-green-500/15 text-green-700 dark:text-green-400')}>
+                                                        {tForm('selected')}
+                                                    </Badge>
+                                                )}
                                             </div>
                                         ))}
                                         {(!channel.base_urls || channel.base_urls.length === 0) && (
@@ -499,6 +494,7 @@ export function CardContent({ channel, stats }: { channel: Channel; stats: Stats
                         <TabsContent value="editing">
                             <ChannelForm
                                 formData={formData}
+                                activeURLIndex={formData.url_failover && baseUrlsEqual(formData.base_urls, channel.base_urls) ? channel.active_url_index : 0}
                                 onFormDataChange={setFormData}
                                 onSubmit={handleUpdate}
                                 isPending={updateChannel.isPending}

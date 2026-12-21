@@ -6,10 +6,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/failover"
 	"github.com/bestruirui/octopus/internal/helper"
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
@@ -284,7 +286,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 			}
 
 			result = ra.attempt()
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || result.FirstTokenTimeout || errors.Is(result.Err, errSubmitted) || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
 				break
 			}
 		}
@@ -388,6 +390,9 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 		}
 		lastErr = result.Err
 		lastResult = result
+		if errors.Is(result.Err, errSubmitted) {
+			break
+		}
 	}
 
 	// 所有候选通道均失败
@@ -662,20 +667,56 @@ func (ra *relayAttempt) forward() (int, error) {
 // Returns statusCode=-1 when WS is unavailable and the caller should fall back
 // to HTTP.
 func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
+	if ra.channel.Lines != nil && requiresUpstreamWSContinuation(ra.internalRequest) {
+		// A continuation belongs to the node that handled the previous turn.
+		base := ra.channel.GetBaseUrl()
+		if previous := ra.wsPrevious; previous != nil && previous.ChannelID == ra.channel.ID && previous.ChannelKeyID == ra.usedKey.ID && previous.WSBase != "" {
+			ra.wsSessionID = previous.WSSessionID
+			base = ""
+			for _, candidate := range ra.channel.BaseUrls {
+				if strings.TrimSpace(candidate.URL) == previous.WSBase {
+					base = previous.WSBase
+					break
+				}
+			}
+			if base == "" {
+				return http.StatusConflict, errors.New("original endpoint unavailable; please restart the conversation")
+			}
+		}
+		status, err, _ := tryLine(ctx, base, failover.ConnectTimeout, ra.forwardViaWSAt)
+		return status, err
+	}
+	status, err := withChannelLines(ctx, ra.channel, ra.forwardViaWSAt)
+	if ra.channel.Lines != nil && err != nil && status == -1 {
+		// Pooled WebSockets may have sent a frame without dialing this turn.
+		return http.StatusBadGateway, fmt.Errorf("%w: %w", errSubmitted, err)
+	}
+	return status, err
+}
+
+func (ra *relayAttempt) forwardViaWSAt(ctx context.Context, base string) (int, error) {
 	continuation := requiresUpstreamWSContinuation(ra.internalRequest)
 
-	wsAdapter := ra.wsOutboundAdapter()
-	if err := wsAdapter.Configure(ra.channel.GetBaseUrl(), ra.usedKey.ChannelKey); err != nil {
+	proxy, err := wsProxyConfig(ctx, ra.channel)
+	if err != nil {
+		return 0, err
+	}
+	wsAdapter := axon.NewWebSocketOutbound(ra.channel.EndpointPath, proxy)
+	if err := wsAdapter.Configure(base, ra.usedKey.ChannelKey); err != nil {
 		return -1, nil
 	}
-	scope := axon.WebSocketScope(ra.channel.ID, ra.usedKey.ID, ra.channel.GetBaseUrl())
-	transport, err := axon.WebSocketTransportFor(scope, wsProxyConfig(ra.channel))
+	scope := axon.WebSocketScope(ra.channel.ID, ra.usedKey.ID, base)
+	transport, err := axon.WebSocketTransportFor(scope, proxy)
 	if err != nil {
 		log.Debugf("upstream WS transport unavailable for channel %s: %v", ra.channel.Name, err)
 		return -1, nil
 	}
 
 	sessionID := strings.TrimSpace(currentPreviousResponseID(ra.internalRequest))
+	if ra.channel.Lines != nil && ra.wsSessionID != "" {
+		// AxonHub accepts previous_response_id only on the original live socket.
+		sessionID = ra.wsSessionID
+	}
 	if sessionID == "" {
 		sessionID = strings.TrimSpace(ra.requestModel)
 	}
@@ -699,16 +740,26 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 		ra.metrics.SetWSRecovery(dbmodel.RelayLogWSRecoveryReconnect)
 	}
 
-	budget := ra.attachFirstTokenBudget((&http.Request{}).WithContext(wsCtx))
-	budget = ra.attachRequestTimeout(budget)
+	wsCtx = ra.upstreamBudget(wsCtx, true)
 	defer ra.closeFirstTokenBudget()
-	_, err = ra.runPipeline(budget.Context(), wsAdapter, transport)
+	_, err = ra.runPipeline(wsCtx, wsAdapter, transport)
 	if status := redactionHTTPStatus(err); status != 0 {
 		return status, err
 	}
 	if err != nil {
 		log.Debugf("upstream WS stream failed (channel=%s, key=%d, continuation=%t, written=%t, err=%v)",
 			ra.channel.Name, ra.usedKey.ID, continuation, ra.getStreamWriter().Written(), err)
+		if ra.channel.Lines != nil {
+			// A pool lease is assigned before writing response.create, including
+			// when no new HTTP handshake was necessary. Never replay a lost reply.
+			if attempt.Origin().Generation != 0 {
+				return http.StatusBadGateway, fmt.Errorf("%w: %w", errSubmitted, err)
+			}
+			var timeout net.Error
+			if wsCtx.Err() == nil && errors.As(err, &timeout) && timeout.Timeout() {
+				return http.StatusBadGateway, errWSDialTimeout
+			}
+		}
 		if continuation && isContinuationTransportFailure(err) {
 			balancer.DeleteSticky(ra.apiKeyID, ra.requestModel)
 			return http.StatusConflict, fmt.Errorf("upstream continuation transport unavailable; please restart the conversation")
@@ -719,15 +770,9 @@ func (ra *relayAttempt) forwardViaWS(ctx context.Context) (int, error) {
 		return http.StatusBadGateway, err
 	}
 
+	ra.wsBase = base
 	ra.recordSuccessfulWSAffinity(nil)
 	return http.StatusOK, nil
-}
-
-// wsOutboundAdapter returns the Responses outbound configured for the
-// WebSocket transport. It is used both to build the wire request and to parse
-// the event stream, keeping the two halves on one configuration.
-func (ra *relayAttempt) wsOutboundAdapter() *axon.Outbound {
-	return axon.NewWebSocketOutbound(ra.channel.EndpointPath, wsProxyConfig(ra.channel))
 }
 
 func isContinuationTransportFailure(err error) bool {
@@ -835,32 +880,35 @@ func (ra *relayAttempt) applyParamOverrideToWire(wire *httpclient.Request) error
 
 // wsProxyConfig maps the channel's proxy mode onto AxonHub's proxy config so the
 // pooled WebSocket dialer honours the same egress path as HTTP requests.
-func wsProxyConfig(channel *dbmodel.Channel) *httpclient.ProxyConfig {
-	if channel == nil {
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
-	}
+func wsProxyConfig(ctx context.Context, channel *dbmodel.Channel) (*httpclient.ProxyConfig, error) {
+	var proxyURL string
+	var err error
 	switch channel.ProxyMode {
-	case dbmodel.ProxyUsageModeDirect, "":
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
 	case dbmodel.ProxyUsageModeSystem:
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeEnvironment}
+		if channel.Lines == nil {
+			return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeEnvironment}, nil
+		}
+		proxyURL, err = op.SettingGetString(dbmodel.SettingKeyProxyURL)
 	case dbmodel.ProxyUsageModePool:
-		if channel.ProxyConfigID == nil {
-			return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
+		if channel.ProxyConfigID != nil {
+			proxyURL, err = op.ProxyURLForConfig(*channel.ProxyConfigID, ctx)
 		}
-		url, err := op.ProxyURLForConfig(*channel.ProxyConfigID, context.Background())
-		if err != nil || url == "" {
-			return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
-		}
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeURL, URL: url}
 	case dbmodel.ProxyUsageModeCustom:
-		if strings.TrimSpace(channel.ProxyURL) == "" {
-			return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
-		}
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeURL, URL: channel.ProxyURL}
+		proxyURL = channel.ProxyURL
 	default:
-		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}
+		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}, nil
 	}
+	proxyURL = strings.TrimSpace(proxyURL)
+	if err != nil || proxyURL == "" {
+		if channel.Lines != nil {
+			return nil, errors.New("channel proxy unavailable")
+		}
+		return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeDisabled}, nil
+	}
+	if rest, ok := strings.CutPrefix(proxyURL, "socks://"); ok {
+		proxyURL = "socks5://" + rest
+	}
+	return &httpclient.ProxyConfig{Type: httpclient.ProxyTypeURL, URL: proxyURL}, nil
 }
 
 // copyHeaders 复制请求头，过滤 hop-by-hop 头

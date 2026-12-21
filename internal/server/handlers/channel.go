@@ -103,6 +103,14 @@ func createChannel(c *gin.Context) {
 		resp.InvalidJSON(c)
 		return
 	}
+	if len(channel.Keys) != 1 || strings.TrimSpace(channel.Keys[0].ChannelKey) == "" || channel.RoundRobin {
+		resp.InvalidParam(c)
+		return
+	}
+	if err := channel.ValidateFailover(); err != nil {
+		resp.Error(c, http.StatusBadRequest, err.Error())
+		return
+	}
 	if err := validateChannelModelSync(channel.MatchRegex, &channel.ModelListPath); err != nil {
 		respondChannelValidationFailed(c, err)
 		return
@@ -161,7 +169,6 @@ func createChannel(c *gin.Context) {
 	safe.Go("channel-create-postprocess", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		helper.ChannelBaseUrlDelayUpdate(&createdChannel, ctx)
 		helper.ChannelAutoGroup(&createdChannel, ctx)
 	})
 	resp.Success(c, channel)
@@ -171,6 +178,14 @@ func updateChannel(c *gin.Context) {
 	var req model.ChannelUpdateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		resp.InvalidJSON(c)
+		return
+	}
+	if req.RoundRobin != nil && *req.RoundRobin {
+		resp.InvalidParam(c)
+		return
+	}
+	if len(req.KeysToAdd) > 1 || len(req.KeysToAdd) == 1 && strings.TrimSpace(req.KeysToAdd[0].ChannelKey) == "" {
+		resp.InvalidParam(c)
 		return
 	}
 	if err := validateChannelModelSync(req.MatchRegex, req.ModelListPath); err != nil {
@@ -199,7 +214,11 @@ func updateChannel(c *gin.Context) {
 		}
 		req.ModelTypes = &modelTypes
 	}
-	channel, err := op.ChannelUpdate(&req, c.Request.Context())
+	channel, err := op.ChannelUpdateManual(&req, c.Request.Context())
+	if errors.Is(err, op.ErrInvalidChannelLines) {
+		respondChannelValidationFailed(c, err)
+		return
+	}
 	if err != nil {
 		resp.ErrorWithAppError(c, http.StatusInternalServerError, channelError(codeChannelUpdateFailed, "channel update failed", err))
 		return
@@ -210,7 +229,6 @@ func updateChannel(c *gin.Context) {
 	safe.Go("channel-update-postprocess", func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
 		defer cancel()
-		helper.ChannelBaseUrlDelayUpdate(&updatedChannel, ctx)
 		helper.ChannelAutoGroup(&updatedChannel, ctx)
 	})
 	resp.Success(c, channel)

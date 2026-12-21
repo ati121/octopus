@@ -3,6 +3,7 @@ package relay
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -250,8 +251,10 @@ func processWSResponseCreate(
 			}
 			return preferredSticky.ChannelKeyID
 		}())
+	req.wsPrevious = conversationState
+	req.wsSessionID = downstreamSessionID
 	result := runWSRelay(ctx, req, group)
-	if result.ResetConversation && autoRestart && !req.streamWriter.Written() {
+	if result.ResetConversation && autoRestart && !req.streamWriter.Written() && !errors.Is(result.Err, errSubmitted) {
 		log.Debugf("ws relay switching to replay (apikey=%d, request_model=%s, failed_previous_response_id=%s, reset_conversation=%t)",
 			apiKeyID, requestModel, failedPreviousResponseID, result.ResetConversation)
 		balancer.DeleteSticky(apiKeyID, requestModel)
@@ -272,6 +275,8 @@ func processWSResponseCreate(
 			conversationState = &wsConversationState{DownstreamSessionID: downstreamSessionID}
 		}
 		conversationState.DownstreamSessionID = downstreamSessionID
+		conversationState.WSBase = req.wsBase
+		conversationState.WSSessionID = req.wsSessionID
 		if channelID, keyID := finalChannelKey(req.iter.Attempts()); channelID > 0 {
 			conversationState.ChannelID = channelID
 			conversationState.ChannelKeyID = keyID
@@ -391,18 +396,23 @@ func warmupUpstreamWSConnection(ctx context.Context, channel *dbmodel.Channel, u
 	warmupCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 
-	scope := axon.WebSocketScope(channel.ID, usedKey.ID, channel.GetBaseUrl())
-	transport, err := axon.WebSocketTransportFor(scope, wsProxyConfig(channel))
+	base := channel.GetBaseUrl()
+	scope := axon.WebSocketScope(channel.ID, usedKey.ID, base)
+	proxy, err := wsProxyConfig(warmupCtx, channel)
+	if err != nil {
+		return err
+	}
+	transport, err := axon.WebSocketTransportFor(scope, proxy)
 	if err != nil {
 		return fmt.Errorf("upstream ws unavailable: %w", err)
 	}
-	out := axon.NewWebSocketOutbound(channel.EndpointPath, wsProxyConfig(channel))
+	out := axon.NewWebSocketOutbound(channel.EndpointPath, proxy)
 	view := &transformerModel.InternalLLMRequest{Request: transformerModel.Request{Model: channel.Model,
 		Stream:    boolPtr(true),
 		APIFormat: transformerModel.APIFormatOpenAIResponse,
 		Messages:  []transformerModel.Message{{Role: "user", Content: transformerModel.MessageContent{Content: strPtrValue("ping")}}}},
 	}
-	wire, err := out.WireRequest(warmupCtx, view, channel.GetBaseUrl(), usedKey.ChannelKey)
+	wire, err := out.WireRequest(warmupCtx, view, base, usedKey.ChannelKey)
 	if err != nil {
 		return fmt.Errorf("upstream ws warmup request failed: %w", err)
 	}
@@ -596,7 +606,7 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 			}
 
 			result = ra.attempt()
-			if result.Success || result.Written || result.Canceled || result.ResetConversation || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
+			if result.Success || result.Written || result.Canceled || result.ResetConversation || errors.Is(result.Err, errSubmitted) || redact.IsFailClosed(result.Err) || !isRetryableStatus(result.StatusCode) {
 				break
 			}
 		}
@@ -639,6 +649,9 @@ func runWSRelay(ctx context.Context, req *relayRequest, group *dbmodel.Group) ws
 		}
 		lastErr = result.Err
 		lastResult = result
+		if errors.Is(result.Err, errSubmitted) {
+			break
+		}
 	}
 
 	if publicErr, ok := classifyWSPublicError(lastErr, lastResult.StatusCode); ok {

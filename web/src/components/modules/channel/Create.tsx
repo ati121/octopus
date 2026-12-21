@@ -38,7 +38,7 @@ export function CreateDialogContent() {
         auto_group: AutoGroupType.Inherit,
         enabled: true,
         match_regex: '',
-        round_robin: false,
+        url_failover: false,
     });
     const t = useTranslations('channel.create');
     const tProxy = useTranslations('proxyPool');
@@ -91,7 +91,7 @@ export function CreateDialogContent() {
                 endpoint_path: formData.endpoint_path.trim(),
                 model_list_path: formData.model_list_path.trim(),
                 match_regex: formData.match_regex.trim(),
-                round_robin: formData.round_robin,
+                url_failover: formData.url_failover,
             },
             {
                 onSuccess: () => {
@@ -119,7 +119,7 @@ export function CreateDialogContent() {
                         auto_group: AutoGroupType.Inherit,
                         enabled: true,
                         match_regex: '',
-                        round_robin: false,
+                        url_failover: false,
                     });
                     setIsOpen(false);
                 }
