@@ -798,6 +798,7 @@
             "network": {
                 "label": "上游网络",
                 "line": "本次线路",
+                "freshShort": "新",
                 "backupShort": "备{index}",
                 "good": "连接良好",
                 "degraded": "连接一般",

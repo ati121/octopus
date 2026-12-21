@@ -54,7 +54,7 @@ func TestLightLogListAndStreamKeepHTTPWithoutContent(t *testing.T) {
 		t.Fatalf("light list: %v, %d entries", err, len(list.Logs))
 	}
 	for _, light := range []model.RelayLog{started, <-stream, list.Logs[0]} {
-		if light.Network == nil || light.Network.Score != 3 || light.Network.HTTPAttempts != 2 {
+		if light.Network == nil || light.Network.Score != 5 || light.Network.HTTPAttempts != 2 {
 			t.Fatalf("missing network summary: %+v", light.Network)
 		}
 		if light.RequestContent != "" || light.RequestPreview != "" || light.RequestPreviewGap != 0 || light.ResponseContent != "" ||
@@ -98,16 +98,29 @@ func TestRelayLogNetworkSummaryUsesConnectionPhasesNotModelWait(t *testing.T) {
 	}
 
 	fresh := false
-	acquire := int64(350)
+	acquire := int64(5)
 	full.Attempts = append(full.Attempts, model.ChannelAttempt{HTTP: &model.UpstreamHTTP{
 		Reused:    &fresh,
 		AcquireMs: &acquire,
-		WriteMs:   &write,
+		TCPMs:     new(int64(5)),
+		WriteMs:   new(int64(17)),
+		WaitMs:    new(int64(2465)),
 	}})
 	fillRelayLogNetworkSummary(&full)
-	if full.Network == nil || full.Network.Score != 3 || full.Network.HTTPAttempts != 2 {
-		t.Fatalf("fresh connection should produce a yellow summary: %+v", full.Network)
+	if full.Network == nil || full.Network.Score != 5 || full.Network.HTTPAttempts != 2 {
+		t.Fatalf("fast new connection should remain green: %+v", full.Network)
 	}
+	acquire = 350
+	fillRelayLogNetworkSummary(&full)
+	if full.Network == nil || full.Network.Score != 3 || full.Network.HTTPAttempts != 2 {
+		t.Fatalf("slow acquisition should produce a yellow summary: %+v", full.Network)
+	}
+	acquire = 1200
+	fillRelayLogNetworkSummary(&full)
+	if full.Network == nil || full.Network.Score != 1 {
+		t.Fatalf("very slow acquisition should produce a red summary: %+v", full.Network)
+	}
+	acquire = 5
 
 	full.Attempts[1].HTTP.WriteMs = nil
 	fillRelayLogNetworkSummary(&full)

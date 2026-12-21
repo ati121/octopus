@@ -223,15 +223,19 @@ function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; cl
 
 function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: ChannelAttempt[] }) {
     const t = useTranslations('log.card.network');
+    const http = useTranslations('log.card.http');
     const channel = useTranslations('channel.form');
     const { hideImmediate } = useGlobalTooltip();
     const isMobile = useIsMobile();
     const id = useId();
     const tone = score === 5 ? 'text-emerald-500' : score === 3 ? 'text-amber-500' : 'text-red-500';
     const statusLabel = score === 5 ? t('good') : score === 3 ? t('degraded') : t('poor');
-    // Only the final real attempt determines the badge, even if an earlier one used a backup.
-    const index = attempts?.findLast(a => a.status !== 'skipped' && a.status !== 'circuit_break')?.http?.line_index;
+    // Both markers refer to the same final attempt. Missing traces are not new connections.
+    const trace = attempts?.findLast(a => a.status !== 'skipped' && a.status !== 'circuit_break')?.http;
+    const fresh = trace?.reused === false;
+    const index = trace?.line_index;
     const backup = index != null && index > 0 ? index : null;
+    const labels = [statusLabel, fresh && http('fresh'), backup && channel('backup', { index: backup })];
 
     return (
         <HoverCard openDelay={0} closeDelay={0}>
@@ -239,9 +243,14 @@ function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: 
                 <span
                     role="img"
                     tabIndex={0}
-                    aria-label={`${t('label')}: ${statusLabel}${backup ? ` · ${channel('backup', { index: backup })}` : ''}`}
+                    aria-label={`${t('label')}: ${labels.filter(Boolean).join(' · ')}`}
                     aria-describedby={id}
-                    className={cn('-my-0.5 inline-flex h-5 shrink-0 cursor-help items-center gap-1 rounded-sm px-1', tone)}
+                    className={cn(
+                        '-my-0.5 inline-flex h-5 shrink-0 cursor-help items-center gap-1 rounded-sm pl-2',
+                        !fresh && !backup && 'pr-1',
+                        fresh && backup && '@max-[112px]:gap-0.5 @max-[112px]:pl-0',
+                        tone,
+                    )}
                 >
                     <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
                         {[3, 5, 7, 9.5, 12].map((height, index) => (
@@ -249,8 +258,13 @@ function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: 
                                 className={index < score ? 'fill-current' : 'fill-muted-foreground/25'} />
                         ))}
                     </svg>
+                    {fresh && (
+                        <span className="inline-flex h-4 min-w-4 items-center justify-center whitespace-nowrap rounded-md border border-sky-500/30 bg-sky-500/10 px-0.5 text-[10px] font-semibold leading-none text-sky-700 dark:text-sky-300">
+                            {t('freshShort')}
+                        </span>
+                    )}
                     {backup && (
-                        <span className="inline-flex h-4 items-center whitespace-nowrap rounded-md border border-orange-500/30 bg-orange-500/10 px-1 text-[10px] font-semibold leading-none text-orange-700 dark:text-orange-300">
+                        <span className="inline-flex h-4 items-center whitespace-nowrap rounded-md border border-orange-500/30 bg-orange-500/10 px-1 text-[10px] font-semibold leading-none text-orange-700 dark:text-orange-300 @max-[112px]:px-0.5">
                             {t('backupShort', { index: backup })}
                         </span>
                     )}
@@ -1286,7 +1300,7 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                     <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
                                     <span>{formatTime(log.time)}</span>
                                 </div>
-                                <div className="flex items-center gap-2">
+                                <div className="@container flex items-center gap-1">
                                     <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
                                     {log.network && <NetworkSignalBadge score={log.network.score} attempts={log.attempts} />}
                                 </div>

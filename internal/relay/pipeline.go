@@ -256,7 +256,7 @@ func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 	return withChannelLines(ctx, ra.channel, ra.pipelineHTTPAt)
 }
 
-func (ra *relayAttempt) pipelineHTTPAt(ctx context.Context, base string) (int, error) {
+func (ra *relayAttempt) pipelineHTTPAt(ctx context.Context, base string) (status int, err error) {
 	out := ra.outAdapter.(*axon.Outbound)
 	if err := out.Configure(base, ra.usedKey.ChannelKey); err != nil {
 		return 0, err
@@ -274,15 +274,21 @@ func (ra *relayAttempt) pipelineHTTPAt(ctx context.Context, base string) (int, e
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
+	ctx = ra.upstreamBudget(ctx, false)
+	defer ra.closeFirstTokenBudget()
 	// Use the client's streaming intent, even if an attempt fails before its
 	// first event. Image endpoints can share the same upstream chat channel.
 	req := ra.internalRequest
 	if req.Stream != nil && *req.Stream && req.IsChatRequest() && req.Image == nil {
-		transport = tracedTransport{base: transport, span: ra.span}
+		stream := &streamTransport{base: tracedTransport{base: transport, span: ra.span}}
+		transport = stream
+		defer func() {
+			completed := status == http.StatusOK && err == nil && ctx.Err() == nil &&
+				streamResponseCompleted(ra.metrics.InternalResponse)
+			stream.finish(completed)
+		}()
 	}
 	managedClient.Transport = observedTransport{base: transport, ra: ra}
-	ctx = ra.upstreamBudget(ctx, false)
-	defer ra.closeFirstTokenBudget()
 	var executor axonpipeline.Executor = httpclient.NewHttpClientWithClient(&managedClient)
 	if ra.channel.RequestZstd {
 		executor = zstdHTTPExecutor{executor}

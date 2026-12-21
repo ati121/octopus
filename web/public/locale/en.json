@@ -798,6 +798,7 @@
             "network": {
                 "label": "Upstream network",
                 "line": "Route used",
+                "freshShort": "New",
                 "backupShort": "B{index}",
                 "good": "Good connection",
                 "degraded": "Degraded connection",

@@ -368,12 +368,8 @@ func networkSignalScore(info *model.UpstreamHTTP) int {
 		return 1
 	}
 
+	// Reuse is shown separately. A fast new connection can score five bars.
 	score := 5
-	// A fresh connection is expected to be slower than a pooled connection,
-	// but is not an error by itself. Keep it at the yellow three-bar state.
-	if info.Reused == nil || !*info.Reused {
-		score = 3
-	}
 	degradeNetworkScore(&score, info.AcquireMs, 1200, 300)
 	degradeNetworkScore(&score, info.WriteMs, 1000, 300)
 	degradeNetworkScore(&score, info.DNSMs, 800, 200)
