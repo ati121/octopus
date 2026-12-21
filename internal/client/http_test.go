@@ -22,7 +22,7 @@ func TestUpstreamTLSResumption(t *testing.T) {
 	}
 	defer c.CloseIdleConnections()
 	tr := c.Transport.(*http.Transport)
-	if tr.IdleConnTimeout != 10*time.Minute || tr.TLSClientConfig.ClientSessionCache == nil || tr.TLSClientConfig.InsecureSkipVerify {
+	if tr.IdleConnTimeout != 10*time.Minute || tr.MaxIdleConnsPerHost != 100 || tr.TLSClientConfig.ClientSessionCache == nil || tr.TLSClientConfig.InsecureSkipVerify {
 		t.Fatal("unexpected HTTP connection pool or TLS configuration")
 	}
 	tr.TLSClientConfig.RootCAs = x509.NewCertPool()

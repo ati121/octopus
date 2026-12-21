@@ -158,6 +158,7 @@ func clonedDefaultTransport() (*http.Transport, error) {
 	// Each cached transport has its own bounded session cache, including when
 	// switching proxies. Preserve the default protocol negotiation and trust store.
 	cloned.IdleConnTimeout = 10 * time.Minute
+	cloned.MaxIdleConnsPerHost = 100
 	if cloned.TLSClientConfig == nil {
 		cloned.TLSClientConfig = &tls.Config{}
 	}
