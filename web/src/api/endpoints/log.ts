@@ -18,6 +18,7 @@ export type RelayLogWSRecovery = 'reconnect' | 'replay' | 'downgrade';
 
 export interface UpstreamHTTP {
     protocol?: string;
+    line_index?: number; // 请求当时的线路：0 为主线路，1 起为备用线路
     reused?: boolean;
     idle_ms?: number;
     tls_resumed?: boolean;

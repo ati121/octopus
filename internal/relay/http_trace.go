@@ -127,6 +127,9 @@ func (t tracedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	ctx := httptrace.WithClientTrace(req.Context(), times.hooks())
 	res, err := t.base.RoundTrip(req.WithContext(ctx))
 	info, wrote := times.snapshot()
+	if index, ok := ctx.Value(channelLineIndexKey{}).(int); ok {
+		info.LineIndex = &index
+	}
 	if res != nil {
 		info.Protocol = res.Proto
 	}

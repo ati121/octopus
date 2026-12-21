@@ -797,6 +797,8 @@
             "attemptResults": "Request outcome",
             "network": {
                 "label": "Upstream network",
+                "line": "Route used",
+                "backupShort": "B{index}",
                 "good": "Good connection",
                 "degraded": "Degraded connection",
                 "poor": "Poor connection",

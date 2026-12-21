@@ -39,7 +39,7 @@ func TestLightLogListAndStreamKeepHTTPWithoutContent(t *testing.T) {
 			{Status: model.AttemptSkipped},
 			{Status: model.AttemptFailed, HTTP: &model.UpstreamHTTP{Reused: new(false), WriteMs: new(int64(0))}},
 			{Status: model.AttemptSuccess, HTTP: &model.UpstreamHTTP{
-				Protocol: "HTTP/2.0", Reused: new(true), WriteMs: new(int64(68)), WaitMs: new(int64(3310)),
+				Protocol: "HTTP/2.0", LineIndex: new(1), Reused: new(true), WriteMs: new(int64(68)), WaitMs: new(int64(3310)),
 				RequestBytes: 140 * 1024, ZstdOriginalBytes: 376 * 1024,
 			}},
 		},
@@ -70,6 +70,9 @@ func TestLightLogListAndStreamKeepHTTPWithoutContent(t *testing.T) {
 		}
 		if h := light.Attempts[2].HTTP; h.WaitMs == nil || *h.WaitMs != 3310 || h.RequestBytes != 140*1024 || h.ZstdOriginalBytes != 376*1024 {
 			t.Fatalf("missing response timing or compression details: %+v", h)
+		}
+		if index := light.Attempts[2].HTTP.LineIndex; index == nil || *index != 1 {
+			t.Fatal("light log lost the backup line")
 		}
 	}
 	detail, err := RelayLogGet(t.Context(), entry.ID)

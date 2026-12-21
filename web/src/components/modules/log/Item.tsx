@@ -223,11 +223,15 @@ function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; cl
 
 function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: ChannelAttempt[] }) {
     const t = useTranslations('log.card.network');
+    const channel = useTranslations('channel.form');
     const { hideImmediate } = useGlobalTooltip();
     const isMobile = useIsMobile();
     const id = useId();
     const tone = score === 5 ? 'text-emerald-500' : score === 3 ? 'text-amber-500' : 'text-red-500';
     const statusLabel = score === 5 ? t('good') : score === 3 ? t('degraded') : t('poor');
+    // Only the final real attempt determines the badge, even if an earlier one used a backup.
+    const index = attempts?.findLast(a => a.status !== 'skipped' && a.status !== 'circuit_break')?.http?.line_index;
+    const backup = index != null && index > 0 ? index : null;
 
     return (
         <HoverCard openDelay={0} closeDelay={0}>
@@ -235,9 +239,9 @@ function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: 
                 <span
                     role="img"
                     tabIndex={0}
-                    aria-label={`${t('label')}: ${statusLabel}`}
+                    aria-label={`${t('label')}: ${statusLabel}${backup ? ` · ${channel('backup', { index: backup })}` : ''}`}
                     aria-describedby={id}
-                    className={cn('-my-0.5 inline-flex h-5 w-6 shrink-0 cursor-help items-center justify-center rounded-sm', tone)}
+                    className={cn('-my-0.5 inline-flex h-5 shrink-0 cursor-help items-center gap-1 rounded-sm px-1', tone)}
                 >
                     <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
                         {[3, 5, 7, 9.5, 12].map((height, index) => (
@@ -245,6 +249,11 @@ function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: 
                                 className={index < score ? 'fill-current' : 'fill-muted-foreground/25'} />
                         ))}
                     </svg>
+                    {backup && (
+                        <span className="inline-flex h-4 items-center whitespace-nowrap rounded-md border border-orange-500/30 bg-orange-500/10 px-1 text-[10px] font-semibold leading-none text-orange-700 dark:text-orange-300">
+                            {t('backupShort', { index: backup })}
+                        </span>
+                    )}
                 </span>
             </HoverCardTrigger>
             <HoverCardContent

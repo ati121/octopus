@@ -797,6 +797,8 @@
             "attemptResults": "請求結果",
             "network": {
                 "label": "上游網路",
+                "line": "本次線路",
+                "backupShort": "備{index}",
                 "good": "連線良好",
                 "degraded": "連線一般",
                 "poor": "連線較差",

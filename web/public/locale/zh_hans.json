@@ -797,6 +797,8 @@
             "attemptResults": "请求结果",
             "network": {
                 "label": "上游网络",
+                "line": "本次线路",
+                "backupShort": "备{index}",
                 "good": "连接良好",
                 "degraded": "连接一般",
                 "poor": "连接较差",

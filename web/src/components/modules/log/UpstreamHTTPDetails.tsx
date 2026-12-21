@@ -17,6 +17,19 @@ function requestBody(info: UpstreamHTTP) {
     };
 }
 
+function RequestLine({ index }: { index: number }) {
+    const t = useTranslations('log.card.network');
+    const channel = useTranslations('channel.form');
+    return (
+        <span className="inline-flex items-center gap-1.5">
+            {t('line')}
+            <span className={index > 0 ? 'font-medium text-orange-700 dark:text-orange-300' : 'font-medium text-foreground'}>
+                {index > 0 ? channel('backup', { index }) : channel('primary')}
+            </span>
+        </span>
+    );
+}
+
 export function UpstreamHTTPPreview({ info }: { info: UpstreamHTTP }) {
     const t = useTranslations('log.card.http');
     const n = useTranslations('log.card.network');
@@ -33,6 +46,7 @@ export function UpstreamHTTPPreview({ info }: { info: UpstreamHTTP }) {
 
     return (
         <div className="space-y-2 text-muted-foreground">
+            {info.line_index != null && <RequestLine index={info.line_index} />}
             <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
                 {info.reused != null && <span>{info.reused ? t('reused') : t('fresh')}</span>}
                 {info.idle_ms != null && <span>{t('idle')} {formatDurationCompact(info.idle_ms)}</span>}
@@ -100,6 +114,7 @@ export function UpstreamHTTPDetails({ info }: { info: UpstreamHTTP }) {
         <div className="space-y-2 rounded-lg border bg-background/70 px-3 py-2 text-xs text-muted-foreground tabular-nums">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <span className="font-medium text-foreground">{t('connection')} {info.protocol}</span>
+                {info.line_index != null && <RequestLine index={info.line_index} />}
                 {info.reused != null && <span>{info.reused ? t('reused') : t('fresh')}</span>}
                 {info.idle_ms != null && <span>{t('idle')} {formatDurationCompact(info.idle_ms)}</span>}
                 {info.tls_resumed && <span>{t('resumed')}</span>}

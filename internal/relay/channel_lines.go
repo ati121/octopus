@@ -22,6 +22,8 @@ var (
 	errSubmitted     = errors.New("upstream delivery uncertain; refusing to replay")
 )
 
+type channelLineIndexKey struct{}
+
 // Build a fresh protocol request for each base, including its own path and TLS
 // name. Only an actual failure before acquiring a connection permits this.
 func withChannelLines(ctx context.Context, ch *model.Channel, call func(context.Context, string) (int, error)) (int, error) {
@@ -34,7 +36,10 @@ func withChannelLines(ctx context.Context, ch *model.Channel, call func(context.
 			return 0, context.Cause(ctx)
 		}
 		base := strings.TrimSpace(ch.BaseUrls[line.Index].URL)
-		status, err, failed := tryLine(ctx, base, failover.ConnectTimeout, call)
+		// Snapshot the selected line before dialing. Another request or a recovery
+		// probe may change the channel's current line before this request finishes.
+		lineCtx := context.WithValue(ctx, channelLineIndexKey{}, line.Index)
+		status, err, failed := tryLine(lineCtx, base, failover.ConnectTimeout, call)
 		if !failed || ctx.Err() != nil {
 			return status, err
 		}

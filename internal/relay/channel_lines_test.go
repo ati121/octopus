@@ -78,6 +78,13 @@ func TestChannelLinesFallbackAndSettings(t *testing.T) {
 	if received.Load() != 2 {
 		t.Fatalf("submissions: %d", received.Load())
 	}
+	logs, err := op.RelayLogList(t.Context(), nil, nil, nil, 1, 2)
+	if err != nil || len(logs) != 2 || logs[0].Network != nil || logs[1].Network == nil || len(logs[1].Attempts) != 1 {
+		t.Fatalf("expected a non-streaming log followed by a streaming log: %d entries, %v", len(logs), err)
+	}
+	if h := logs[1].Attempts[0].HTTP; h == nil || h.LineIndex == nil || *h.LineIndex != 2 {
+		t.Fatalf("expected the actual second backup, got %+v", h)
+	}
 	same := update(model.ChannelUpdateRequest{UpstreamKeepAlive: new(true)})
 	list, _ := op.ChannelList(t.Context())
 	if same.Lines != on.Lines || list[0].ActiveURLIndex != 2 || len(list[0].BaseUrls) != 3 {
@@ -95,6 +102,58 @@ func TestChannelLinesFallbackAndSettings(t *testing.T) {
 	}
 	if update(model.ChannelUpdateRequest{URLFailover: new(true)}).GetBaseUrl() != urls[0].URL {
 		t.Fatal("stale runtime state survived disabling")
+	}
+}
+
+func TestChannelLinesLogSurvivesFailbackDuringRequest(t *testing.T) {
+	const stream = `data: {"type":"response.output_text.delta","delta":"ok"}
+
+data: {"type":"response.completed","response":{"id":"resp_1","object":"response","status":"completed","output":[]}}
+
+`
+	primary := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, stream)
+	}))
+	defer primary.Close()
+	ch := setupResponsesReasoningRoute(t, primary.URL)
+	backup := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The primary recovers before the backup even returns its headers.
+		active, err := op.ChannelGet(ch.ID, r.Context())
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		now := time.Now()
+		for i := 1; i <= 3; i++ {
+			active.Lines.Probe(0, now.Add(time.Duration(i)*time.Minute), func() bool { return true })
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		io.WriteString(w, stream)
+	}))
+	defer backup.Close()
+	urls := append(ch.BaseUrls, model.BaseUrl{URL: backup.URL + "/v1"})
+	active, err := op.ChannelUpdate(&model.ChannelUpdateRequest{ID: ch.ID, URLFailover: new(true), BaseUrls: &urls}, t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	active.Lines.Failed(active.Lines.Current(), time.Now())
+	for range 2 {
+		if rec := requestLine(t, true); rec.Code != http.StatusOK || active.Lines.Current().Index != 0 {
+			t.Fatalf("expected recovery to primary, got %d: %s", rec.Code, rec.Body)
+		}
+	}
+	logs, err := op.RelayLogList(t.Context(), nil, nil, nil, 1, 2)
+	if err != nil || len(logs) != 2 {
+		t.Fatalf("logs: %v, %v", logs, err)
+	}
+	for want, entry := range logs { // newest first: primary, then backup 1
+		if len(entry.Attempts) != 1 || entry.Network == nil {
+			t.Fatalf("missing network trace: %+v", entry)
+		}
+		if h := entry.Attempts[0].HTTP; h == nil || h.LineIndex == nil || *h.LineIndex != want {
+			t.Fatalf("expected recorded line %d, got %+v", want, h)
+		}
 	}
 }
 

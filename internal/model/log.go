@@ -31,6 +31,7 @@ type ChannelAttempt struct {
 // request headers, URLs or payloads are retained here.
 type UpstreamHTTP struct {
 	Protocol          string `json:"protocol,omitempty"`
+	LineIndex         *int   `json:"line_index,omitempty"` // Failover snapshot: 0 = primary, 1+ = backup. No URL or credentials.
 	Reused            *bool  `json:"reused,omitempty"`
 	IdleMs            int64  `json:"idle_ms,omitempty"`
 	TLSResumed        bool   `json:"tls_resumed,omitempty"`
