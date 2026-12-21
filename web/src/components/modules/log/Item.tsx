@@ -219,6 +219,103 @@ function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; cl
     );
 }
 
+function networkScore(score: number): 1 | 3 | 5 {
+    if (score >= 5) return 5;
+    if (score >= 3) return 3;
+    return 1;
+}
+
+function NetworkSignalBadge({ log }: { log: RelayLog }) {
+    const t = useTranslations('log.card');
+    const summary = log.network;
+    const [detail, setDetail] = useState<RelayLog | null>(() => summary ? getCachedLogDetail(log.id, log.processing) : null);
+    const [detailLoading, setDetailLoading] = useState(false);
+    const [detailFailed, setDetailFailed] = useState(false);
+
+    const loadDetail = useCallback(() => {
+        if (detail || detailLoading || detailFailed) return;
+        const cached = getCachedLogDetail(log.id, log.processing);
+        if (cached) {
+            setDetail(cached);
+            return;
+        }
+        setDetailLoading(true);
+        getLogDetail(log.id)
+            .then((item) => {
+                setCachedLogDetail(log.id, log.processing, item);
+                setDetail(item);
+            })
+            .catch(() => {
+                setDetailFailed(true);
+            })
+            .finally(() => {
+                setDetailLoading(false);
+            });
+    }, [detail, detailFailed, detailLoading, log.id, log.processing]);
+
+    if (!summary) return null;
+
+    const score = networkScore(summary.score);
+    const tone = score === 5 ? 'text-emerald-500' : score === 3 ? 'text-amber-500' : 'text-red-500';
+    const statusLabel = score === 5 ? t('network.good') : score === 3 ? t('network.degraded') : t('network.poor');
+    const detailAttempts = detail?.attempts?.filter((attempt) => attempt.http) ?? [];
+    const barHeights = ['h-[4px]', 'h-[7px]', 'h-[10px]', 'h-[13px]', 'h-[16px]'];
+
+    return (
+        <Tooltip>
+            <TooltipTrigger asChild>
+                <span
+                    role="img"
+                    tabIndex={0}
+                    aria-label={`${t('network.label')}: ${statusLabel}`}
+                    className={cn('inline-flex cursor-help items-end gap-px rounded-sm px-0.5', tone)}
+                    onMouseEnter={loadDetail}
+                    onFocus={loadDetail}
+                >
+                    {barHeights.map((height, index) => (
+                        <span
+                            key={height}
+                            className={cn('w-[3px] rounded-[1px] transition-colors', height, index < score ? 'bg-current' : 'bg-muted-foreground/20')}
+                            aria-hidden="true"
+                        />
+                    ))}
+                </span>
+            </TooltipTrigger>
+            <TooltipContent className="max-w-[min(90vw,520px)] max-h-[70vh] overflow-auto border bg-card p-2.5 shadow-sm rounded-2xl">
+                <div className="flex flex-col gap-2 text-xs">
+                    <div className="flex items-center gap-2 px-1">
+                        <span className={cn('font-medium', tone)}>{t('network.label')}</span>
+                        <span className="text-foreground">{statusLabel}</span>
+                        <span className="ml-auto text-muted-foreground tabular-nums">
+                            {t('network.attempts', { count: summary.http_attempts })}
+                        </span>
+                    </div>
+                    {detailLoading && !detail ? (
+                        <div className="px-1 text-muted-foreground">{t('network.loading')}</div>
+                    ) : detailAttempts.length > 0 ? (
+                        detailAttempts.map((attempt, index) => (
+                            <div key={`${attempt.attempt_num}-${attempt.channel_id}-${index}`} className="flex flex-col gap-1.5">
+                                {detailAttempts.length > 1 ? (
+                                    <div className="px-1 font-medium text-foreground">
+                                        {formatLogChannelLabel(attempt.channel_name, attempt.protocol)} · {formatDuration(attempt.duration)}
+                                    </div>
+                                ) : null}
+                                <UpstreamHTTPDetails info={attempt.http!} />
+                            </div>
+                        ))
+                    ) : detailFailed ? (
+                        <div className="px-1 text-muted-foreground">{t('network.unavailable')}</div>
+                    ) : detail ? (
+                        <div className="px-1 text-muted-foreground">{t('network.noHTTP')}</div>
+                    ) : (
+                        <div className="px-1 text-muted-foreground">{t('network.loading')}</div>
+                    )}
+                </div>
+            </TooltipContent>
+        </Tooltip>
+    );
+}
+
 function hasCacheTokens(log: RelayLog) {
     return (log.cache_read_tokens != null && log.cache_read_tokens > 0)
         || (log.cache_write_tokens != null && log.cache_write_tokens > 0);
@@ -1206,7 +1303,10 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                     <Clock className="size-3.5 shrink-0" style={{ color: brandColor }} />
                                     <span>{formatTime(log.time)}</span>
                                 </div>
-                                <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
+                                <div className="flex items-center gap-2">
+                                    <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
+                                    <NetworkSignalBadge log={log} />
+                                </div>
                                 {log.video ? <VideoTiming log={log} liveMs={liveElapsedMs} /> : (
                                     <>
                                         <div className="flex items-center gap-1.5">

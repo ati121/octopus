@@ -46,6 +46,14 @@ type UpstreamHTTP struct {
 	ZstdOriginalBytes int64  `json:"zstd_original_bytes,omitempty"`
 }
 
+// RelayLogNetworkSummary is the small network-quality snapshot exposed in the
+// log list. Detailed per-attempt timings remain available from the log detail
+// endpoint only.
+type RelayLogNetworkSummary struct {
+	Score        int `json:"score"`         // 5 = good, 3 = degraded, 1 = poor
+	HTTPAttempts int `json:"http_attempts"` // Attempts with HTTP trace data
+}
+
 // RelayLogWSMode 表示本次上游 WebSocket 的会话/恢复模式。
 type RelayLogWSMode string
 
@@ -99,40 +107,41 @@ type RelayLogVideo struct {
 }
 
 type RelayLog struct {
-	ID                   int64               `json:"id" gorm:"primaryKey;autoIncrement:false"` // Snowflake ID
-	Time                 int64               `json:"time"`                                     // 时间戳（秒）
-	StartTimeMs          int64               `json:"start_time_ms,omitempty" gorm:"-"`         // 请求起始时间（毫秒），仅用于进行中实时计时
-	ElapsedMs            int64               `json:"elapsed_ms" gorm:"-"`                      // 发送进行中快照时的服务端耗时（毫秒）
-	RequestModelName     string              `json:"request_model_name"`                       // 请求模型名称
-	RequestAPIKeyName    string              `json:"request_api_key_name"`                     // 请求使用的 API Key 名称
-	RequestClientIcon    string              `json:"request_client_icon,omitempty" gorm:"-"`   // 按客户端 User-Agent 识别的图标
-	ChannelId            int                 `json:"channel" gorm:"index"`                     // 实际使用的渠道ID
-	ChannelName          string              `json:"channel_name"`                             // 渠道名称
-	Protocol             string              `json:"protocol,omitempty" gorm:"-"`              // 出站协议（Chat/Response/Anthropic 等）
-	ActualModelName      string              `json:"actual_model_name"`                        // 实际使用模型名称
-	InputTokens          int                 `json:"input_tokens"`                             // 输入Token
-	TransportInputTokens *int                `json:"transport_input_tokens,omitempty"`         // 旧日志兼容字段，新请求不再估算
-	BillInputTokens      *int                `json:"bill_input_tokens,omitempty"`              // 按常规输入价格计费的 Token
-	CacheReadTokens      *int                `json:"cache_read_tokens,omitempty"`              // 从缓存读取的 Token
-	CacheWriteTokens     *int                `json:"cache_write_tokens,omitempty"`             // 写入缓存的 Token
-	OutputTokens         int                 `json:"output_tokens"`                            // 输出 Token
-	FirstResponseTime    int                 `json:"first_response_time"`                      // 旧日志兼容字段，新请求不再采集首响
-	Ftut                 int                 `json:"ftut"`                                     // 首个有效输出时间(毫秒)
-	UseTime              int                 `json:"use_time"`                                 // 总用时(毫秒)
-	RequestContent       string              `json:"request_content"`                          // 请求内容
-	RequestPreview       string              `json:"request_preview,omitempty" gorm:"-"`       // 最后一条用户消息的有界文本预览
-	RequestPreviewGap    int                 `json:"request_preview_gap,omitempty" gorm:"-"`   // 省略标记的 UTF-8 字节偏移，0 表示完整
-	ResponseContent      string              `json:"response_content"`                         // 响应内容
-	Error                string              `json:"error"`                                    // 错误信息
-	StatusCode           int                 `json:"status_code,omitempty" gorm:"-"`           // 终态诊断状态码，客户端取消为 499
-	Success              bool                `json:"success" gorm:"not null;default:false"`    // 是否成功，便于状态筛选索引
-	Processing           bool                `json:"processing" gorm:"-"`                      // 是否仍在等待上游响应（仅实时日志）
-	Video                *RelayLogVideo      `json:"video,omitempty" gorm:"-"`                 // 异步视频生成状态
-	Attempts             []ChannelAttempt    `json:"attempts" gorm:"serializer:json"`          // 所有尝试记录
-	TotalAttempts        int                 `json:"total_attempts"`                           // 总尝试次数
-	UsedWS               bool                `json:"used_ws" gorm:"default:false"`             // 是否使用了上游WebSocket
-	WSMode               *RelayLogWSMode     `json:"ws_mode,omitempty"`                        // 上游 WebSocket 会话模式
-	WSExecMode           *RelayLogWSExecMode `json:"ws_exec_mode,omitempty"`                   // 上游 WebSocket 事件处理方式
-	WSRecovery           *RelayLogWSRecovery `json:"ws_recovery,omitempty"`                    // 本次请求触发的恢复动作
-	Redaction            *RelayLogRedaction  `json:"redaction,omitempty" gorm:"-"`             // 隐私脱敏摘要（仅内存）
+	ID                   int64                   `json:"id" gorm:"primaryKey;autoIncrement:false"` // Snowflake ID
+	Time                 int64                   `json:"time"`                                     // 时间戳（秒）
+	StartTimeMs          int64                   `json:"start_time_ms,omitempty" gorm:"-"`         // 请求起始时间（毫秒），仅用于进行中实时计时
+	ElapsedMs            int64                   `json:"elapsed_ms" gorm:"-"`                      // 发送进行中快照时的服务端耗时（毫秒）
+	RequestModelName     string                  `json:"request_model_name"`                       // 请求模型名称
+	RequestAPIKeyName    string                  `json:"request_api_key_name"`                     // 请求使用的 API Key 名称
+	RequestClientIcon    string                  `json:"request_client_icon,omitempty" gorm:"-"`   // 按客户端 User-Agent 识别的图标
+	ChannelId            int                     `json:"channel" gorm:"index"`                     // 实际使用的渠道ID
+	ChannelName          string                  `json:"channel_name"`                             // 渠道名称
+	Protocol             string                  `json:"protocol,omitempty" gorm:"-"`              // 出站协议（Chat/Response/Anthropic 等）
+	ActualModelName      string                  `json:"actual_model_name"`                        // 实际使用模型名称
+	InputTokens          int                     `json:"input_tokens"`                             // 输入Token
+	TransportInputTokens *int                    `json:"transport_input_tokens,omitempty"`         // 旧日志兼容字段，新请求不再估算
+	BillInputTokens      *int                    `json:"bill_input_tokens,omitempty"`              // 按常规输入价格计费的 Token
+	CacheReadTokens      *int                    `json:"cache_read_tokens,omitempty"`              // 从缓存读取的 Token
+	CacheWriteTokens     *int                    `json:"cache_write_tokens,omitempty"`             // 写入缓存的 Token
+	OutputTokens         int                     `json:"output_tokens"`                            // 输出 Token
+	FirstResponseTime    int                     `json:"first_response_time"`                      // 旧日志兼容字段，新请求不再采集首响
+	Ftut                 int                     `json:"ftut"`                                     // 首个有效输出时间(毫秒)
+	UseTime              int                     `json:"use_time"`                                 // 总用时(毫秒)
+	RequestContent       string                  `json:"request_content"`                          // 请求内容
+	RequestPreview       string                  `json:"request_preview,omitempty" gorm:"-"`       // 最后一条用户消息的有界文本预览
+	RequestPreviewGap    int                     `json:"request_preview_gap,omitempty" gorm:"-"`   // 省略标记的 UTF-8 字节偏移，0 表示完整
+	ResponseContent      string                  `json:"response_content"`                         // 响应内容
+	Error                string                  `json:"error"`                                    // 错误信息
+	StatusCode           int                     `json:"status_code,omitempty" gorm:"-"`           // 终态诊断状态码，客户端取消为 499
+	Success              bool                    `json:"success" gorm:"not null;default:false"`    // 是否成功，便于状态筛选索引
+	Processing           bool                    `json:"processing" gorm:"-"`                      // 是否仍在等待上游响应（仅实时日志）
+	Video                *RelayLogVideo          `json:"video,omitempty" gorm:"-"`                 // 异步视频生成状态
+	Attempts             []ChannelAttempt        `json:"attempts" gorm:"serializer:json"`          // 所有尝试记录
+	TotalAttempts        int                     `json:"total_attempts"`                           // 总尝试次数
+	Network              *RelayLogNetworkSummary `json:"network,omitempty" gorm:"-"`               // 日志列表中的网络质量摘要
+	UsedWS               bool                    `json:"used_ws" gorm:"default:false"`             // 是否使用了上游WebSocket
+	WSMode               *RelayLogWSMode         `json:"ws_mode,omitempty"`                        // 上游 WebSocket 会话模式
+	WSExecMode           *RelayLogWSExecMode     `json:"ws_exec_mode,omitempty"`                   // 上游 WebSocket 事件处理方式
+	WSRecovery           *RelayLogWSRecovery     `json:"ws_recovery,omitempty"`                    // 本次请求触发的恢复动作
+	Redaction            *RelayLogRedaction      `json:"redaction,omitempty" gorm:"-"`             // 隐私脱敏摘要（仅内存）
 }

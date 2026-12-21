@@ -794,6 +794,16 @@
             "firstTokenTime": "First Token Time",
             "tokens": "tokens",
             "attemptDetails": "Upstream connections and attempts",
+            "network": {
+                "label": "Upstream network",
+                "good": "Good connection",
+                "degraded": "Degraded connection",
+                "poor": "Poor connection",
+                "attempts": "{count} HTTP diagnostics",
+                "loading": "Loading connection details…",
+                "unavailable": "Connection details unavailable",
+                "noHTTP": "No HTTP connection diagnostics for this request"
+            },
             "http": {
                 "connection": "Upstream",
                 "fresh": "New connection",

@@ -794,6 +794,16 @@
             "firstTokenTime": "首字時間",
             "tokens": "tokens",
             "attemptDetails": "上游連線與嘗試詳情",
+            "network": {
+                "label": "上游網路",
+                "good": "連線良好",
+                "degraded": "連線一般",
+                "poor": "連線較差",
+                "attempts": "{count} 次 HTTP 診斷",
+                "loading": "正在載入連線詳情…",
+                "unavailable": "連線詳情載入失敗",
+                "noHTTP": "本次請求沒有 HTTP 連線診斷"
+            },
             "http": {
                 "connection": "上游連線",
                 "fresh": "新建連線",

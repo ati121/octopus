@@ -329,6 +329,70 @@ func fillRelayLogProtocols(relayLog *model.RelayLog) {
 	}
 }
 
+// fillRelayLogNetworkSummary derives a compact quality indicator from the
+// already collected HTTP traces. It deliberately ignores wait_ms because that
+// phase includes the upstream model's processing time, not just the network.
+func fillRelayLogNetworkSummary(relayLog *model.RelayLog) {
+	if relayLog == nil {
+		return
+	}
+
+	bestScore := 5
+	httpAttempts := 0
+	for i := range relayLog.Attempts {
+		if relayLog.Attempts[i].HTTP == nil {
+			continue
+		}
+		httpAttempts++
+		if score := networkSignalScore(relayLog.Attempts[i].HTTP); score < bestScore {
+			bestScore = score
+		}
+	}
+	if httpAttempts == 0 {
+		relayLog.Network = nil
+		return
+	}
+	relayLog.Network = &model.RelayLogNetworkSummary{
+		Score:        bestScore,
+		HTTPAttempts: httpAttempts,
+	}
+}
+
+func networkSignalScore(info *model.UpstreamHTTP) int {
+	if info == nil {
+		return 1
+	}
+	// A trace without a completed request write indicates a connection or
+	// request-write failure, so it is the red one-bar state.
+	if info.WriteMs == nil {
+		return 1
+	}
+
+	score := 5
+	// A fresh connection is expected to be slower than a pooled connection,
+	// but is not an error by itself. Keep it at the yellow three-bar state.
+	if info.Reused == nil || !*info.Reused {
+		score = 3
+	}
+	degradeNetworkScore(&score, info.AcquireMs, 1200, 300)
+	degradeNetworkScore(&score, info.WriteMs, 1000, 300)
+	degradeNetworkScore(&score, info.DNSMs, 800, 200)
+	degradeNetworkScore(&score, info.TCPMs, 800, 200)
+	degradeNetworkScore(&score, info.TLSMs, 800, 200)
+	return score
+}
+
+func degradeNetworkScore(score *int, duration *int64, redAt, yellowAt int64) {
+	if duration == nil {
+		return
+	}
+	if *duration >= redAt {
+		*score = min(*score, 1)
+	} else if *duration >= yellowAt {
+		*score = min(*score, 3)
+	}
+}
+
 // pruneFinishedRelayLogsLocked removes the oldest completed records only.
 // Active records do not count toward relayLogRecentMaxSize.
 func pruneFinishedRelayLogsLocked() {
@@ -359,6 +423,7 @@ func RelayLogAdd(ctx context.Context, relayLog model.RelayLog) error {
 	}
 	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
+	fillRelayLogNetworkSummary(&relayLog)
 	relayLog.Processing = false
 	appendRelayLogRecent(relayLog)
 	notifySubscribers(relayLog)
@@ -387,6 +452,7 @@ func RelayLogUpdate(ctx context.Context, relayLog model.RelayLog) error {
 	}
 	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
+	fillRelayLogNetworkSummary(&relayLog)
 	relayLog.Processing = false
 	relayLogInFlightLock.Lock()
 	delete(relayLogInFlight, relayLog.ID)
@@ -404,6 +470,7 @@ func RelayLogProgress(relayLog model.RelayLog) {
 	}
 	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
+	fillRelayLogNetworkSummary(&relayLog)
 	relayLog.Processing = true
 	relayLogInFlightLock.Lock()
 	if _, ok := relayLogInFlight[relayLog.ID]; !ok {
@@ -618,11 +685,13 @@ func relayLogBeforeCursor(entry model.RelayLog, beforeTime, beforeID *int64) boo
 func RelayLogGet(ctx context.Context, id int64) (*model.RelayLog, error) {
 	if item, ok := relayLogFindInFlight(id); ok {
 		fillRelayLogProtocols(&item)
+		fillRelayLogNetworkSummary(&item)
 		item = relayLogTimingSnapshot(item)
 		return &item, nil
 	}
 	if item, ok := relayLogFindRecent(id); ok {
 		fillRelayLogProtocols(&item)
+		fillRelayLogNetworkSummary(&item)
 		return &item, nil
 	}
 	return nil, gorm.ErrRecordNotFound
@@ -633,6 +702,7 @@ func relayLogCollectRecent(filter RelayLogListFilter, channelSet map[int]struct{
 	result := make([]model.RelayLog, 0, len(relayLogRecent))
 	for _, entry := range relayLogRecent {
 		fillRelayLogProtocols(&entry)
+		fillRelayLogNetworkSummary(&entry)
 		if !relayLogMatchesFilter(entry, filter, channelSet, keyword) {
 			continue
 		}

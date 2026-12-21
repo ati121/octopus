@@ -794,6 +794,16 @@
             "firstTokenTime": "首字时间",
             "tokens": "tokens",
             "attemptDetails": "上游连接与尝试详情",
+            "network": {
+                "label": "上游网络",
+                "good": "连接良好",
+                "degraded": "连接一般",
+                "poor": "连接较差",
+                "attempts": "{count} 次 HTTP 诊断",
+                "loading": "正在加载连接详情…",
+                "unavailable": "连接详情加载失败",
+                "noHTTP": "本次请求没有 HTTP 连接诊断"
+            },
             "http": {
                 "connection": "上游连接",
                 "fresh": "新建连接",

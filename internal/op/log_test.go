@@ -29,12 +29,50 @@ func resetRelayLogStateForTest() {
 
 func TestHTTPPhasesOnlyInLogDetails(t *testing.T) {
 	full := model.RelayLog{Attempts: []model.ChannelAttempt{{Status: model.AttemptSkipped}, {HTTP: &model.UpstreamHTTP{Reused: new(false), WriteMs: new(int64(0))}}}}
+	fillRelayLogNetworkSummary(&full)
 	if light := relayLogLightCopy(full); light.Attempts[1].HTTP != nil || full.Attempts[1].HTTP == nil {
 		t.Fatal("light log should omit the connection timings without changing details")
+	}
+	if light := relayLogLightCopy(full); light.Network == nil || light.Network.Score != 3 || light.Network.HTTPAttempts != 1 {
+		t.Fatalf("light log should retain the network summary: %+v", light.Network)
 	}
 	b, err := json.Marshal(full.Attempts[1].HTTP)
 	if err != nil || string(b) != `{"reused":false,"write_ms":0}` {
 		t.Fatalf("missing phases and zero values must remain distinct: %s, %v", b, err)
+	}
+}
+
+func TestRelayLogNetworkSummaryUsesConnectionPhasesNotModelWait(t *testing.T) {
+	reused := true
+	write := int64(8)
+	wait := int64(30_000)
+	full := model.RelayLog{Attempts: []model.ChannelAttempt{{HTTP: &model.UpstreamHTTP{
+		Reused:  &reused,
+		WriteMs: &write,
+		WaitMs:  &wait,
+	}}}}
+
+	fillRelayLogNetworkSummary(&full)
+	if full.Network == nil || full.Network.Score != 5 {
+		t.Fatalf("model wait time must not reduce a healthy connection: %+v", full.Network)
+	}
+
+	fresh := false
+	acquire := int64(350)
+	full.Attempts = append(full.Attempts, model.ChannelAttempt{HTTP: &model.UpstreamHTTP{
+		Reused:    &fresh,
+		AcquireMs: &acquire,
+		WriteMs:   &write,
+	}})
+	fillRelayLogNetworkSummary(&full)
+	if full.Network == nil || full.Network.Score != 3 || full.Network.HTTPAttempts != 2 {
+		t.Fatalf("fresh connection should produce a yellow summary: %+v", full.Network)
+	}
+
+	full.Attempts[1].HTTP.WriteMs = nil
+	fillRelayLogNetworkSummary(&full)
+	if full.Network == nil || full.Network.Score != 1 {
+		t.Fatalf("incomplete request write should produce a red summary: %+v", full.Network)
 	}
 }
 

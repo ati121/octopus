@@ -33,6 +33,11 @@ export interface UpstreamHTTP {
     zstd_original_bytes?: number;
 }
 
+export interface RelayLogNetworkSummary {
+    score: 1 | 3 | 5;
+    http_attempts: number;
+}
+
 /**
  * 单次渠道尝试信息
  */
@@ -110,6 +115,7 @@ export interface RelayLog extends LogTiming {
     video?: RelayLogVideo;
     attempts?: ChannelAttempt[]; // 所有尝试记录
     total_attempts?: number;     // 总尝试次数
+    network?: RelayLogNetworkSummary | null; // 日志列表中的网络质量摘要
     used_ws?: boolean;           // 是否使用了上游WebSocket
     ws_mode?: RelayLogWSMode | null; // 上游 WebSocket 会话模式
     ws_exec_mode?: RelayLogWSExecMode | null; // 上游 WebSocket 事件处理方式
