@@ -141,6 +141,7 @@ func TestHandlerRelaysDecisionsRequest(t *testing.T) {
 	if relayLog.Protocol != "Decisions" {
 		t.Fatalf("expected Decisions protocol, got %q", relayLog.Protocol)
 	}
+	assertNetworkDiagnostics(t, relayLog, false)
 	// Decisions 只文档化 input_tokens；输出侧保持 0，不猜测上游未声明的用量。
 	if relayLog.InputTokens != 120 || relayLog.OutputTokens != 0 {
 		t.Fatalf("unexpected token usage: input=%d output=%d", relayLog.InputTokens, relayLog.OutputTokens)
@@ -226,5 +227,14 @@ func TestHandlerReturnsDecisionsUpstreamError(t *testing.T) {
 	}
 	if !strings.Contains(recorder.Body.String(), "decision rate limit") {
 		t.Fatalf("expected upstream error message in response, got %s", recorder.Body.String())
+	}
+	logs, err := op.RelayLogList(ctx, nil, nil, nil, 1, 1)
+	if err != nil || len(logs) != 1 || logs[0].Success || logs[0].Error == "" || len(logs[0].Attempts) == 0 || logs[0].Network != nil {
+		t.Fatalf("expected a failed decision without network score: %+v, %v", logs, err)
+	}
+	for _, attempt := range logs[0].Attempts {
+		if attempt.HTTP != nil {
+			t.Fatalf("unexpected HTTP trace on failed decision: %+v", attempt.HTTP)
+		}
 	}
 }

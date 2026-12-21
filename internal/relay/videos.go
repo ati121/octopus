@@ -34,7 +34,6 @@ import (
 var videoTaskID = regexp.MustCompile(`^[a-zA-Z0-9_~-][a-zA-Z0-9_.:~-]{0,511}$`)
 
 type videoRoute struct {
-	span        *balancer.AttemptSpan // Only the initial submission has a relay log.
 	channel     *model.Channel
 	key         model.ChannelKey
 	base, model string
@@ -111,9 +110,6 @@ func (route videoRoute) send(ctx context.Context, wire *httpclient.Request) (*ht
 		return nil, errors.New("video upstream client unavailable")
 	}
 	managed := *client
-	if route.span != nil {
-		managed.Transport = tracedTransport{base: client.Transport, span: route.span}
-	}
 	// Do not replay a generation POST or send configured credentials to a redirect target.
 	managed.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	finish := helper.TrackUpstream(client, route.base, route.channel.UpstreamKeepAlive)
@@ -200,7 +196,6 @@ func CreateVideo(c *gin.Context) {
 	defer metrics.FinalizeIfUnsaved(ctx, errors.New("video request interrupted"))
 	ch, key := route.channel, route.key
 	span := iter.StartAttempt(ch.ID, key.ID, ch.Name, metrics.StartTime)
-	route.span = span
 	// An accepted job can incur a charge even if reading its response fails.
 	// Select a healthy route up front, then submit exactly once.
 	submission, status, err := route.create(c, input, metrics)

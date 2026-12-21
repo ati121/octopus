@@ -94,10 +94,21 @@ func TestAxonHubEndpointsAndSiliconFlowModels(t *testing.T) {
 					if !entry.Success || entry.InputTokens != tt.inputTokens || entry.OutputTokens != tt.outputTokens {
 						t.Errorf("stats mismatch: success=%v tokens=%d/%d error=%s", entry.Success, entry.InputTokens, entry.OutputTokens, entry.Error)
 					}
+					assertNetworkDiagnostics(t, entry, false)
 					return
 				}
 			}
 			t.Fatal("missing relay log")
 		})
+	}
+}
+
+func assertNetworkDiagnostics(t *testing.T, entry model.RelayLog, want bool) {
+	t.Helper()
+	if len(entry.Attempts) != 1 || entry.Attempts[0].Status != model.AttemptSuccess {
+		t.Fatalf("expected one successful attempt: %+v", entry.Attempts)
+	}
+	if (entry.Network != nil) != want || (entry.Attempts[0].HTTP != nil) != want {
+		t.Fatalf("%s: want network diagnostics=%v, got summary=%+v HTTP=%+v", entry.RequestModelName, want, entry.Network, entry.Attempts[0].HTTP)
 	}
 }

@@ -27,18 +27,55 @@ func resetRelayLogStateForTest() {
 	relayLogStreamTokensLock.Unlock()
 }
 
-func TestHTTPPhasesOnlyInLogDetails(t *testing.T) {
-	full := model.RelayLog{Attempts: []model.ChannelAttempt{{Status: model.AttemptSkipped}, {HTTP: &model.UpstreamHTTP{Reused: new(false), WriteMs: new(int64(0))}}}}
-	fillRelayLogNetworkSummary(&full)
-	if light := relayLogLightCopy(full); light.Attempts[1].HTTP != nil || full.Attempts[1].HTTP == nil {
-		t.Fatal("light log should omit the connection timings without changing details")
+func TestLightLogListAndStreamKeepHTTPWithoutContent(t *testing.T) {
+	resetRelayLogStateForTest()
+	t.Cleanup(resetRelayLogStateForTest)
+	stream := RelayLogSubscribeWithContent(false)
+	defer RelayLogUnsubscribe(stream)
+	entry := model.RelayLog{
+		RequestContent: "request", RequestPreview: "preview", RequestPreviewGap: 2, ResponseContent: "response",
+		Redaction: &model.RelayLogRedaction{MaskedCount: 1, Hits: []model.RelayLogRedactionHit{{Kind: "test"}}},
+		Attempts: []model.ChannelAttempt{
+			{Status: model.AttemptSkipped},
+			{Status: model.AttemptFailed, HTTP: &model.UpstreamHTTP{Reused: new(false), WriteMs: new(int64(0))}},
+			{Status: model.AttemptSuccess, HTTP: &model.UpstreamHTTP{
+				Protocol: "HTTP/2.0", Reused: new(true), WriteMs: new(int64(68)), WaitMs: new(int64(3310)),
+				RequestBytes: 140 * 1024, ZstdOriginalBytes: 376 * 1024,
+			}},
+		},
 	}
-	if light := relayLogLightCopy(full); light.Network == nil || light.Network.Score != 3 || light.Network.HTTPAttempts != 1 {
-		t.Fatalf("light log should retain the network summary: %+v", light.Network)
+	entry.ID = RelayLogStart(entry)
+	started := <-stream
+	if err := RelayLogUpdate(t.Context(), entry); err != nil {
+		t.Fatal(err)
 	}
-	b, err := json.Marshal(full.Attempts[1].HTTP)
-	if err != nil || string(b) != `{"reused":false,"write_ms":0}` {
-		t.Fatalf("missing phases and zero values must remain distinct: %s, %v", b, err)
+	list, err := RelayLogListWithFilter(t.Context(), RelayLogListFilter{Limit: 10})
+	if err != nil || len(list.Logs) != 1 {
+		t.Fatalf("light list: %v, %d entries", err, len(list.Logs))
+	}
+	for _, light := range []model.RelayLog{started, <-stream, list.Logs[0]} {
+		if light.Network == nil || light.Network.Score != 3 || light.Network.HTTPAttempts != 2 {
+			t.Fatalf("missing network summary: %+v", light.Network)
+		}
+		if light.RequestContent != "" || light.RequestPreview != "" || light.RequestPreviewGap != 0 || light.ResponseContent != "" ||
+			light.Redaction == nil || light.Redaction.MaskedCount != 1 || len(light.Redaction.Hits) > 0 {
+			t.Fatal("light log must omit bodies, preview and redaction hits")
+		}
+		if len(light.Attempts) != 3 || light.Attempts[0].HTTP != nil || light.Attempts[2].HTTP == nil {
+			t.Fatalf("unexpected attempts: %+v", light.Attempts)
+		}
+		b, err := json.Marshal(light.Attempts[1].HTTP)
+		if err != nil || string(b) != `{"reused":false,"write_ms":0}` {
+			t.Fatalf("missing phases and zero values must remain distinct: %s, %v", b, err)
+		}
+		if h := light.Attempts[2].HTTP; h.WaitMs == nil || *h.WaitMs != 3310 || h.RequestBytes != 140*1024 || h.ZstdOriginalBytes != 376*1024 {
+			t.Fatalf("missing response timing or compression details: %+v", h)
+		}
+	}
+	detail, err := RelayLogGet(t.Context(), entry.ID)
+	if err != nil || detail == nil || detail.RequestContent != "request" || detail.RequestPreview != "preview" || detail.ResponseContent != "response" ||
+		detail.Redaction == nil || len(detail.Redaction.Hits) != 1 || len(detail.Attempts) != 3 || detail.Attempts[2].HTTP == nil {
+		t.Fatalf("light snapshots changed detail: %+v, %v", detail, err)
 	}
 }
 

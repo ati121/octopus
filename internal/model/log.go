@@ -46,9 +46,7 @@ type UpstreamHTTP struct {
 	ZstdOriginalBytes int64  `json:"zstd_original_bytes,omitempty"`
 }
 
-// RelayLogNetworkSummary is the small network-quality snapshot exposed in the
-// log list. Detailed per-attempt timings remain available from the log detail
-// endpoint only.
+// RelayLogNetworkSummary aggregates HTTP timings for streaming chat logs.
 type RelayLogNetworkSummary struct {
 	Score        int `json:"score"`         // 5 = good, 3 = degraded, 1 = poor
 	HTTPAttempts int `json:"http_attempts"` // Attempts with HTTP trace data

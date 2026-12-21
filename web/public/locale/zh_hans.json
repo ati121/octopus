@@ -794,15 +794,20 @@
             "firstTokenTime": "首字时间",
             "tokens": "tokens",
             "attemptDetails": "上游连接与尝试详情",
+            "attemptResults": "请求结果",
             "network": {
                 "label": "上游网络",
                 "good": "连接良好",
                 "degraded": "连接一般",
                 "poor": "连接较差",
-                "attempts": "{count} 次 HTTP 诊断",
-                "loading": "正在加载连接详情…",
-                "unavailable": "连接详情加载失败",
-                "noHTTP": "本次请求没有 HTTP 连接诊断"
+                "attempts": "{count} 次 HTTP 尝试",
+                "write": "写入请求",
+                "wait": "等待首字节",
+                "relayToWrite": "中继开始 → 写完请求",
+                "firstFlush": "尝试开始 → 首次流式输出",
+                "body": "请求体",
+                "incomplete": "请求未写完",
+                "openDetail": "点击日志卡片查看连接详情"
             },
             "http": {
                 "connection": "上游连接",

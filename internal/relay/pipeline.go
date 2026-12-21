@@ -268,7 +268,13 @@ func (ra *relayAttempt) pipelineHTTP(ctx context.Context) (int, error) {
 	if transport == nil {
 		transport = http.DefaultTransport
 	}
-	managedClient.Transport = observedTransport{base: tracedTransport{base: transport, span: ra.span}, ra: ra}
+	// Use the client's streaming intent, even if an attempt fails before its
+	// first event. Image endpoints can share the same upstream chat channel.
+	req := ra.internalRequest
+	if req.Stream != nil && *req.Stream && req.IsChatRequest() && req.Image == nil {
+		transport = tracedTransport{base: transport, span: ra.span}
+	}
+	managedClient.Transport = observedTransport{base: transport, ra: ra}
 	budget := ra.attachFirstTokenBudget((&http.Request{}).WithContext(ctx))
 	budget = ra.attachRequestTimeout(budget)
 	defer ra.closeFirstTokenBudget()

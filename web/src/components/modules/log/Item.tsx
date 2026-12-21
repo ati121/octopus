@@ -1,16 +1,17 @@
 'use client';
 
-import { memo, useCallback, useEffect, useMemo, useState, type ComponentType } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useState, type ComponentType } from 'react';
 import { Clock, Zap, Gauge, AlertCircle, ArrowDownToLine, ArrowUpFromLine, ArrowRight, ArrowDown, Send, MessageSquare, Loader2, RotateCw, ChevronDown, ChevronUp, Pin, CircleOff, Link, ShieldCheck, ShieldAlert } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { motion, AnimatePresence } from 'motion/react';
 import { durationPairText, formatDurationCompact, formatOutputSpeed, liveLogElapsedMs, videoDurationText } from '@/lib/log-duration';
 import { LogContent } from './LogContent';
-import { UpstreamHTTPDetails } from './UpstreamHTTPDetails';
+import { UpstreamHTTPDetails, UpstreamHTTPPreview } from './UpstreamHTTPDetails';
 import { getLogDetail, type RelayLog, type RelayLogWSMode, type RelayLogWSExecMode, type RelayLogWSRecovery, type ChannelAttempt, type AttemptStatus, type LogSiteActionTarget as ApiLogSiteActionTarget, type LogSiteActionTargets as ApiLogSiteActionTargets } from '@/api/endpoints/log';
 import { getModelIcon } from '@/lib/model-icons';
 import { ClientAgentIcon, getClientAgentLabel } from './ClientAgentIcon';
 import { Badge } from '@/components/ui/badge';
+import { HoverCard, HoverCardContent, HoverCardTrigger } from '@/components/ui/hover-card';
 import { cn, formatTokens } from '@/lib/utils';
 import { CopyIconButton } from '@/components/common/CopyButton';
 import {
@@ -35,6 +36,7 @@ import {
 } from '@/components/ui/morphing-dialog';
 import { Tooltip, TooltipContent, TooltipTrigger, TooltipProvider } from '@/components/animate-ui/components/animate/tooltip';
 import { useGlobalTooltip } from '@/components/animate-ui/primitives/animate/tooltip';
+import { useIsMobile } from '@/hooks/use-mobile';
 import { toast } from '@/components/common/Toast';
 import { useUpdateSiteChannelModelDisabled } from '@/api/endpoints/site-channel';
 
@@ -219,100 +221,71 @@ function RequestClientBadge({ apiKeyName, clientIcon }: { apiKeyName: string; cl
     );
 }
 
-function networkScore(score: number): 1 | 3 | 5 {
-    if (score >= 5) return 5;
-    if (score >= 3) return 3;
-    return 1;
-}
-
-function NetworkSignalBadge({ log }: { log: RelayLog }) {
-    const t = useTranslations('log.card');
-    const summary = log.network;
-    const [detail, setDetail] = useState<RelayLog | null>(() => summary ? getCachedLogDetail(log.id, log.processing) : null);
-    const [detailLoading, setDetailLoading] = useState(false);
-    const [detailFailed, setDetailFailed] = useState(false);
-
-    const loadDetail = useCallback(() => {
-        if (detail || detailLoading || detailFailed) return;
-        const cached = getCachedLogDetail(log.id, log.processing);
-        if (cached) {
-            setDetail(cached);
-            return;
-        }
-        setDetailLoading(true);
-        getLogDetail(log.id)
-            .then((item) => {
-                setCachedLogDetail(log.id, log.processing, item);
-                setDetail(item);
-            })
-            .catch(() => {
-                setDetailFailed(true);
-            })
-            .finally(() => {
-                setDetailLoading(false);
-            });
-    }, [detail, detailFailed, detailLoading, log.id, log.processing]);
-
-    if (!summary) return null;
-
-    const score = networkScore(summary.score);
+function NetworkSignalBadge({ score, attempts }: { score: 1 | 3 | 5; attempts?: ChannelAttempt[] }) {
+    const t = useTranslations('log.card.network');
+    const { hideImmediate } = useGlobalTooltip();
+    const isMobile = useIsMobile();
+    const id = useId();
     const tone = score === 5 ? 'text-emerald-500' : score === 3 ? 'text-amber-500' : 'text-red-500';
-    const statusLabel = score === 5 ? t('network.good') : score === 3 ? t('network.degraded') : t('network.poor');
-    const detailAttempts = detail?.attempts?.filter((attempt) => attempt.http) ?? [];
-    const barHeights = ['h-[4px]', 'h-[7px]', 'h-[10px]', 'h-[13px]', 'h-[16px]'];
+    const statusLabel = score === 5 ? t('good') : score === 3 ? t('degraded') : t('poor');
 
     return (
-        <Tooltip>
-            <TooltipTrigger asChild>
+        <HoverCard openDelay={0} closeDelay={0}>
+            <HoverCardTrigger asChild onPointerEnter={hideImmediate} onFocus={hideImmediate}>
                 <span
                     role="img"
                     tabIndex={0}
-                    aria-label={`${t('network.label')}: ${statusLabel}`}
-                    className={cn('inline-flex cursor-help items-end gap-px rounded-sm px-0.5', tone)}
-                    onMouseEnter={loadDetail}
-                    onFocus={loadDetail}
+                    aria-label={`${t('label')}: ${statusLabel}`}
+                    aria-describedby={id}
+                    className={cn('-my-0.5 inline-flex h-5 w-6 shrink-0 cursor-help items-center justify-center rounded-sm', tone)}
                 >
-                    {barHeights.map((height, index) => (
-                        <span
-                            key={height}
-                            className={cn('w-[3px] rounded-[1px] transition-colors', height, index < score ? 'bg-current' : 'bg-muted-foreground/20')}
-                            aria-hidden="true"
-                        />
-                    ))}
+                    <svg width="16" height="12" viewBox="0 0 16 12" aria-hidden="true">
+                        {[3, 5, 7, 9.5, 12].map((height, index) => (
+                            <rect key={height} x={index * 3.4} y={12 - height} width="2.4" height={height} rx="0.7"
+                                className={index < score ? 'fill-current' : 'fill-muted-foreground/25'} />
+                        ))}
+                    </svg>
                 </span>
-            </TooltipTrigger>
-            <TooltipContent className="max-w-[min(90vw,520px)] max-h-[70vh] overflow-auto border bg-card p-2.5 shadow-sm rounded-2xl">
-                <div className="flex flex-col gap-2 text-xs">
-                    <div className="flex items-center gap-2 px-1">
-                        <span className={cn('font-medium', tone)}>{t('network.label')}</span>
-                        <span className="text-foreground">{statusLabel}</span>
-                        <span className="ml-auto text-muted-foreground tabular-nums">
-                            {t('network.attempts', { count: summary.http_attempts })}
-                        </span>
-                    </div>
-                    {detailLoading && !detail ? (
-                        <div className="px-1 text-muted-foreground">{t('network.loading')}</div>
-                    ) : detailAttempts.length > 0 ? (
-                        detailAttempts.map((attempt, index) => (
-                            <div key={`${attempt.attempt_num}-${attempt.channel_id}-${index}`} className="flex flex-col gap-1.5">
-                                {detailAttempts.length > 1 ? (
-                                    <div className="px-1 font-medium text-foreground">
-                                        {formatLogChannelLabel(attempt.channel_name, attempt.protocol)} · {formatDuration(attempt.duration)}
-                                    </div>
-                                ) : null}
-                                <UpstreamHTTPDetails info={attempt.http!} />
-                            </div>
-                        ))
-                    ) : detailFailed ? (
-                        <div className="px-1 text-muted-foreground">{t('network.unavailable')}</div>
-                    ) : detail ? (
-                        <div className="px-1 text-muted-foreground">{t('network.noHTTP')}</div>
-                    ) : (
-                        <div className="px-1 text-muted-foreground">{t('network.loading')}</div>
+            </HoverCardTrigger>
+            <HoverCardContent
+                id={id} role="tooltip" side={isMobile ? 'top' : 'right'} sideOffset={0} collisionPadding={8} hideWhenDetached
+                onClick={(event) => event.stopPropagation()}
+                className="animate-none! w-80 max-w-[calc(100vw-1rem)] max-h-(--radix-hover-card-content-available-height) overflow-y-auto overscroll-contain rounded-xl px-4 py-3 text-xs tabular-nums shadow-lg"
+            >
+                <NetworkPreview attempts={attempts} statusLabel={statusLabel} tone={tone} />
+            </HoverCardContent>
+        </HoverCard>
+    );
+}
+
+function NetworkPreview({ attempts, statusLabel, tone }: { attempts?: ChannelAttempt[]; statusLabel: string; tone: string }) {
+    const t = useTranslations('log.card');
+    const traces = attempts?.flatMap(attempt => attempt.http ? [{ attempt, info: attempt.http }] : []) ?? [];
+    return (
+        <div className="space-y-2">
+            <div className="flex items-center gap-2">
+                <span className={cn('size-2 rounded-full bg-current', tone)} />
+                <span className="text-sm font-semibold">{statusLabel}</span>
+                <span className="ml-auto text-muted-foreground">
+                    {traces.length > 1 ? t('network.attempts', { count: traces.length }) : traces[0]?.info.protocol}
+                </span>
+            </div>
+            {!traces.length && <p className="text-muted-foreground">{t('network.openDetail')}</p>}
+            {traces.map(({ attempt, info }) => (
+                <div key={attempt.attempt_num} className="space-y-2">
+                    {traces.length > 1 && (
+                        <div className="flex items-center gap-2 border-t pt-2 font-medium">
+                            <span className={cn('shrink-0', attempt.status === 'failed' && 'text-destructive')}>
+                                {getAttemptStatusMeta(attempt.status, t).label}
+                            </span>
+                            <span className="truncate">#{attempt.attempt_num} {formatLogChannelLabel(attempt.channel_name, attempt.protocol)}</span>
+                            <span className="ml-auto shrink-0 text-muted-foreground">{info.protocol && `${info.protocol} · `}{formatDuration(attempt.duration)}</span>
+                        </div>
                     )}
+                    <UpstreamHTTPPreview info={info} />
                 </div>
-            </TooltipContent>
-        </Tooltip>
+            ))}
+        </div>
     );
 }
 
@@ -1186,7 +1159,8 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
     const attemptTargets = siteTargets?.attempt_targets ?? [];
     const legacyErrorTarget = siteTargets?.legacy_error_target ?? null;
     const showDiagnosticPanel = hasError || isClientCanceled || hasAttempts;
-    const diagnosticTitle = isClientCanceled ? cancellationMessage : hasAttempts ? t('attemptDetails') : t('errorInfo');
+    const attemptTitle = log.network ? t('attemptDetails') : t('attemptResults');
+    const diagnosticTitle = isClientCanceled ? cancellationMessage : hasAttempts ? attemptTitle : t('errorInfo');
     const diagnosticIcon = isClientCanceled ? CircleOff : hasAttempts ? RotateCw : AlertCircle;
     const DiagnosticIcon = diagnosticIcon;
     const liveElapsedMs = useLiveProcessingMs(log);
@@ -1305,7 +1279,7 @@ export const LogCard = memo(function LogCard({ log, siteTargets }: { log: RelayL
                                 </div>
                                 <div className="flex items-center gap-2">
                                     <RequestClientBadge apiKeyName={requestAPIKeyName} clientIcon={log.request_client_icon} />
-                                    <NetworkSignalBadge log={log} />
+                                    {log.network && <NetworkSignalBadge score={log.network.score} attempts={log.attempts} />}
                                 </div>
                                 {log.video ? <VideoTiming log={log} liveMs={liveElapsedMs} /> : (
                                     <>

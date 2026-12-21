@@ -436,6 +436,7 @@ func RelayLogStart(relayLog model.RelayLog) int64 {
 	}
 	boundRelayLogContent(&relayLog)
 	fillRelayLogProtocols(&relayLog)
+	fillRelayLogNetworkSummary(&relayLog)
 	relayLog.Processing = true
 
 	relayLogInFlightLock.Lock()
@@ -741,21 +742,12 @@ func relayLogFindRecent(id int64) (model.RelayLog, bool) {
 }
 
 func relayLogLightCopy(entry model.RelayLog) model.RelayLog {
+	// Keep the small HTTP snapshots so the signal hover never needs to fetch
+	// the request, preview or response. Only the detail view needs those.
 	entry.RequestContent = ""
 	entry.RequestPreview = ""
 	entry.RequestPreviewGap = 0
 	entry.ResponseContent = ""
-	// Per-attempt timing is fetched on demand by the detail dialog. Never
-	// clear it in the shared slice held by the in-memory log.
-	for i, attempt := range entry.Attempts {
-		if attempt.HTTP != nil {
-			entry.Attempts = slices.Clone(entry.Attempts)
-			for j := i; j < len(entry.Attempts); j++ {
-				entry.Attempts[j].HTTP = nil
-			}
-			break
-		}
-	}
 	if entry.Redaction != nil {
 		summary := *entry.Redaction
 		summary.Hits = nil

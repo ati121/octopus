@@ -169,11 +169,15 @@ func TestHandlerRequestZstd(t *testing.T) {
 				t.Fatalf("Content-Encoding = %q, want %q", wire.encoding, tc.encoding)
 			}
 			logs, err := op.RelayLogList(t.Context(), nil, nil, nil, 1, 1)
-			if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
-				t.Fatalf("expected one logged attempt: %v", err)
+			if err != nil || len(logs) != 1 {
+				t.Fatalf("expected request log: %v", err)
+			}
+			assertNetworkDiagnostics(t, logs[0], tc.stream)
+			if !tc.stream {
+				return
 			}
 			trace := logs[0].Attempts[0].HTTP
-			if trace == nil || trace.Protocol != "HTTP/1.1" || trace.AcquireMs == nil || trace.Reused == nil || trace.WriteMs == nil || trace.WaitMs == nil || (trace.FirstFlushMs != nil) != tc.stream {
+			if trace.Protocol != "HTTP/1.1" || trace.AcquireMs == nil || trace.Reused == nil || trace.WriteMs == nil || trace.WaitMs == nil || trace.FirstFlushMs == nil {
 				t.Fatalf("missing or unexpected HTTP phases: %+v", trace)
 			}
 			if trace.RelayToWriteMs == nil || *trace.RelayToWriteMs < *trace.AcquireMs+*trace.WriteMs || *trace.RelayToWriteMs > int64(logs[0].UseTime) {

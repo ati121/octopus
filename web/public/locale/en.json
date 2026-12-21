@@ -794,15 +794,20 @@
             "firstTokenTime": "First Token Time",
             "tokens": "tokens",
             "attemptDetails": "Upstream connections and attempts",
+            "attemptResults": "Request outcome",
             "network": {
                 "label": "Upstream network",
                 "good": "Good connection",
                 "degraded": "Degraded connection",
                 "poor": "Poor connection",
-                "attempts": "{count} HTTP diagnostics",
-                "loading": "Loading connection details…",
-                "unavailable": "Connection details unavailable",
-                "noHTTP": "No HTTP connection diagnostics for this request"
+                "attempts": "{count} HTTP attempts",
+                "write": "Write request",
+                "wait": "Wait for first byte",
+                "relayToWrite": "Relay start → request written",
+                "firstFlush": "Attempt start → first stream output",
+                "body": "Request body",
+                "incomplete": "Request write incomplete",
+                "openDetail": "Open the log card for connection details"
             },
             "http": {
                 "connection": "Upstream",

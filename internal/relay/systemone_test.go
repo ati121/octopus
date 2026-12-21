@@ -141,6 +141,7 @@ func TestHandlerRelaysSystemOneRequest(t *testing.T) {
 	if relayLog.Protocol != "SystemOne" {
 		t.Fatalf("expected SystemOne protocol, got %q", relayLog.Protocol)
 	}
+	assertNetworkDiagnostics(t, relayLog, false)
 	if relayLog.InputTokens != 392 || relayLog.OutputTokens != 65 {
 		t.Fatalf("unexpected token usage: input=%d output=%d", relayLog.InputTokens, relayLog.OutputTokens)
 	}

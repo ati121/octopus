@@ -138,6 +138,7 @@ func testAxonHubImagesHandlers(t *testing.T, enabled bool) {
 					if !entry.Success || entry.InputTokens != 2 || entry.OutputTokens != 3 {
 						t.Errorf("image usage lost: %+v", entry)
 					}
+					assertNetworkDiagnostics(t, entry, false)
 					return
 				}
 			}
@@ -216,4 +217,5 @@ func testAxonHubCompactHandler(t *testing.T, enabled bool) {
 	if logs[0].RequestClientIcon != "hermes" {
 		t.Fatalf("compact client icon = %q, want hermes", logs[0].RequestClientIcon)
 	}
+	assertNetworkDiagnostics(t, logs[0], false)
 }

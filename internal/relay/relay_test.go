@@ -1063,6 +1063,11 @@ func TestHandlerDelegatesResponsesNativeToolsToAxonHub(t *testing.T) {
 }
 
 func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
+	t.Run("non-streaming", func(t *testing.T) { testHandlerFailover(t, false) })
+	t.Run("streaming", func(t *testing.T) { testHandlerFailover(t, true) })
+}
+
+func testHandlerFailover(t *testing.T, stream bool) {
 	gin.SetMode(gin.TestMode)
 	ctx := setupRelayTestDB(t)
 	message := strings.Repeat("hello ", 6000)
@@ -1083,6 +1088,11 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 		body, err := io.ReadAll(r.Body)
 		if err != nil || r.Header.Get("Content-Encoding") != "" || !json.Valid(body) || !bytes.Contains(body, []byte(message)) {
 			t.Errorf("fallback channel should receive uncompressed JSON: %v", err)
+		}
+		if stream {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, `data: {"id":"resp_1","object":"chat.completion.chunk","created":1,"model":"fallback-model","choices":[{"index":0,"delta":{"role":"assistant","content":"ok"}}]}`+"\n\ndata: [DONE]\n\n")
+			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"id":"resp_1","object":"chat.completion","created":1,"model":"fallback-model","choices":[{"index":0,"message":{"role":"assistant","content":"ok"}}]}`))
@@ -1143,8 +1153,10 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 
 	recorder := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(recorder)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"relay-failover-group","messages":[{"role":"user","content":"`+message+`"}]}`))
+	body := fmt.Sprintf(`{"model":"relay-failover-group","messages":[{"role":"user","content":%q}],"stream":%t}`, message, stream)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(body))
 	c.Request.Header.Set("Content-Type", "application/json")
+	c.Request.Header.Set("User-Agent", "hindsight/0.1.0")
 
 	Handler(inbound.InboundTypeOpenAIChat, c)
 
@@ -1161,15 +1173,24 @@ func TestHandlerFallsBackToNextChannelAfterFirstFailure(t *testing.T) {
 	if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 2 {
 		t.Fatalf("expected both HTTP attempts: %v", err)
 	}
+	if !strings.Contains(recorder.Body.String(), `"content":"ok"`) {
+		t.Fatalf("expected fallback response body to be returned, got %s", recorder.Body.String())
+	}
 	first, second := logs[0].Attempts[0].HTTP, logs[0].Attempts[1].HTTP
+	if !stream {
+		if logs[0].Network != nil || first != nil || second != nil {
+			t.Fatal("non-streaming retries should have no network diagnostics")
+		}
+		return
+	}
+	if logs[0].Network == nil || logs[0].Network.HTTPAttempts != 2 {
+		t.Fatal("streaming retries should include the attempt that failed before any output")
+	}
 	if first == nil || second == nil || first.ZstdOriginalBytes == 0 || second.ZstdOriginalBytes != 0 || second.RequestBytes <= first.RequestBytes {
 		t.Fatalf("incorrect failover trace: first=%+v second=%+v", first, second)
 	}
 	if second.RelayToWriteMs == nil || *second.RelayToWriteMs < int64(logs[0].Attempts[0].Duration) {
 		t.Fatal("relay-to-write time must include the earlier failed attempt")
-	}
-	if !strings.Contains(recorder.Body.String(), `"content":"ok"`) {
-		t.Fatalf("expected fallback response body to be returned, got %s", recorder.Body.String())
 	}
 }
 

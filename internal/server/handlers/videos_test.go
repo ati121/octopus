@@ -395,8 +395,8 @@ func TestVideoRequestZstd(t *testing.T) {
 	if err != nil || len(logs) != 1 || len(logs[0].Attempts) != 1 {
 		t.Fatalf("expected a single logged submission: %v", err)
 	}
-	if trace := logs[0].Attempts[0].HTTP; trace == nil || trace.ZstdOriginalBytes < int64(len(prompt)) || trace.RequestBytes <= 0 || trace.WaitMs == nil {
-		t.Fatalf("missing HTTP submission data: %+v", trace)
+	if entry := logs[0]; entry.Video == nil || entry.Video.Status != "completed" || entry.Network != nil || entry.Attempts[0].HTTP != nil {
+		t.Fatalf("expected video status without chat network diagnostics: %+v", entry)
 	}
 }
 

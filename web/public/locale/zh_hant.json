@@ -794,15 +794,20 @@
             "firstTokenTime": "首字時間",
             "tokens": "tokens",
             "attemptDetails": "上游連線與嘗試詳情",
+            "attemptResults": "請求結果",
             "network": {
                 "label": "上游網路",
                 "good": "連線良好",
                 "degraded": "連線一般",
                 "poor": "連線較差",
-                "attempts": "{count} 次 HTTP 診斷",
-                "loading": "正在載入連線詳情…",
-                "unavailable": "連線詳情載入失敗",
-                "noHTTP": "本次請求沒有 HTTP 連線診斷"
+                "attempts": "{count} 次 HTTP 嘗試",
+                "write": "寫入請求",
+                "wait": "等待首位元組",
+                "relayToWrite": "中繼開始 → 寫完請求",
+                "firstFlush": "嘗試開始 → 首次串流輸出",
+                "body": "請求本文",
+                "incomplete": "請求尚未寫完",
+                "openDetail": "點擊日誌卡片查看連線詳情"
             },
             "http": {
                 "connection": "上游連線",

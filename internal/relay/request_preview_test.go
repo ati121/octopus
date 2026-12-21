@@ -91,6 +91,7 @@ func TestRequestPreviewWithLongContext(t *testing.T) {
 		if detail.RequestClientIcon != "hindsight" || detail.RequestAPIKeyName != "all" {
 			t.Fatalf("HTTP log detail lost client metadata: %+v", detail)
 		}
+		assertNetworkDiagnostics(t, *detail, false)
 	})
 	t.Run("WebSocket replay", func(t *testing.T) {
 		body := []byte(`{"model":"preview","input":[{"role":"user","content":[{"type":"input_text","text":"` + question + `"}]}]}`)
