@@ -1,14 +1,17 @@
 package relay
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/model"
@@ -130,7 +133,9 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 		if err != nil {
 			log.Warnf("failed to get channel %d: %v", item.ChannelID, err)
 			iter.Skip(item.ChannelID, 0, fmt.Sprintf("channel_%d", item.ChannelID), fmt.Sprintf("channel not found: %v", err))
-			lastErr = err
+			if lastErr == nil {
+				lastErr = err
+			}
 			continue
 		}
 		if !channel.Enabled {
@@ -231,7 +236,7 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 			return
 		}
 
-		lastErr = fmt.Errorf("channel %s failed: %v", channel.Name, fwdErr)
+		lastErr = fmt.Errorf("channel %s failed: %w", channel.Name, fwdErr)
 		if errors.Is(fwdErr, errSubmitted) {
 			break
 		}
@@ -239,7 +244,61 @@ func ImagesHandler(endpoint string, c *gin.Context) {
 
 	// 所有通道都失败
 	metrics.SaveWithChannelStats(ctx, false, lastErr, iter.Attempts(), false)
-	resp.Error(c, http.StatusBadGateway, "all channels failed")
+	writeImagesError(c, lastErr)
+}
+
+func writeImagesError(c *gin.Context, err error) {
+	upstream, _ := errors.AsType[*llm.ResponseError](err)
+	if upstream == nil || upstream.StatusCode < 400 || upstream.StatusCode > 599 {
+		resp.Error(c, http.StatusBadGateway, "all channels failed")
+		return
+	}
+	status := upstream.StatusCode
+	if raw, _ := errors.AsType[*httpclient.Error](upstream); raw != nil && isPassthroughStatus(status) {
+		if delay := parseRetryAfter(raw.Headers.Get("Retry-After")); delay > 0 {
+			c.Header("Retry-After", fmt.Sprintf("%d", int(delay.Seconds())))
+		}
+	}
+	// 只返回上游错误字段。保留旧客户端的顶层 message，并兼容 OpenAI SDK。
+	c.AbortWithStatusJSON(status, gin.H{"code": status, "message": upstream.Detail.Message, "error": upstream.Detail})
+}
+
+// AxonHub 未识别错误格式时，Chat 只给出状态短语，Responses 可能给出整段正文。
+// 此时仅提取已知的错误字段或纯文本，不能直接把调试对象或 HTML 页面交给客户端。
+func imagesErrorMessage(upstream *llm.ResponseError) string {
+	raw, _ := errors.AsType[*httpclient.Error](upstream)
+	message := strings.TrimSpace(upstream.Detail.Message)
+	if raw == nil || (message != "" && message != http.StatusText(raw.StatusCode) && message != string(bytes.TrimSpace(raw.Body))) {
+		return publicRelayErrorMessage(upstream)
+	}
+	body := bytes.TrimSpace(raw.Body)
+	if msg := extractUpstreamErrorMessage(body); msg != "" {
+		return msg
+	}
+	mediaType, _, _ := mime.ParseMediaType(raw.Headers.Get("Content-Type"))
+	if mediaType == "text/plain" && len(body) > 0 && !strings.ContainsRune("<[{", rune(body[0])) && utf8.Valid(body) {
+		return string(body)
+	}
+	if text := http.StatusText(raw.StatusCode); text != "" {
+		return text
+	}
+	return "channel failed"
+}
+
+// 在记录本次尝试前处理上游回显，避免将渠道密钥写入错误日志或发给调用方。
+func prepareImagesError(err error, channelKey string) {
+	upstream, _ := errors.AsType[*llm.ResponseError](err)
+	if upstream == nil {
+		return
+	}
+	detail := &upstream.Detail
+	detail.Message = imagesErrorMessage(upstream)
+	if channelKey == "" {
+		return
+	}
+	for _, field := range []*string{&detail.Message, &detail.Type, &detail.Code, &detail.Param, &detail.RequestID} {
+		*field = strings.ReplaceAll(*field, channelKey, "[REDACTED]")
+	}
 }
 
 type imagesUsage struct {
@@ -506,6 +565,9 @@ func imagesAttempt(
 	}, channel: channel, usedKey: model.ChannelKey{ChannelKey: channelKey}, outAdapter: axon.NewOutboundWithEndpointPath(int(channel.Type), channel.EndpointPath)}
 	attempt.span = span
 	statusCode, err = attempt.pipelineHTTP(ctx)
+	if err != nil {
+		prepareImagesError(err, channelKey)
+	}
 	upstreamCT = c.Writer.Header().Get("Content-Type")
 	if metrics.InternalResponse != nil && metrics.InternalResponse.Usage != nil {
 		u := metrics.InternalResponse.Usage

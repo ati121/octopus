@@ -28,7 +28,20 @@ func (i preparedInbound) TransformRequest(context.Context, *httpclient.Request) 
 
 // A retry budget keeps protocol metadata private until meaningful output. The
 // management layer decides which channel/key owns the next attempt.
-type managedOutbound struct{ transformer.Outbound }
+type managedOutbound struct {
+	transformer.Outbound
+	image bool
+}
+
+func (o managedOutbound) TransformError(ctx context.Context, raw *httpclient.Error) *llm.ResponseError {
+	err := o.Outbound.TransformError(ctx, raw)
+	// The Chat transformer replaces non-OpenAI errors with just the HTTP
+	// status text. Keep the bounded response for the Images handler's fallback.
+	if o.image && raw != nil && err != nil && err.Cause == nil {
+		err.Cause = raw
+	}
+	return err
+}
 
 func (managedOutbound) CanRetry(error) bool                   { return false }
 func (managedOutbound) PrepareForRetry(context.Context) error { return nil }
@@ -129,7 +142,8 @@ func Execute(ctx context.Context, in transformer.Inbound, out *Outbound, request
 		}
 		return wire, err
 	}))
-	p := pipeline.NewFactory(executor).Pipeline(preparedInbound{Inbound: in, request: request}, managedOutbound{out.Transformer}, pipeline.WithEmptyResponseDetection(), pipeline.WithRetry(0, 1, 0), pipeline.WithMiddlewares(middleware...))
+	managed := managedOutbound{Outbound: out.Transformer, image: request.Image != nil}
+	p := pipeline.NewFactory(executor).Pipeline(preparedInbound{Inbound: in, request: request}, managed, pipeline.WithEmptyResponseDetection(), pipeline.WithRetry(0, 1, 0), pipeline.WithMiddlewares(middleware...))
 	raw := request.RawRequest
 	if raw == nil {
 		raw = &httpclient.Request{Headers: make(http.Header)}
