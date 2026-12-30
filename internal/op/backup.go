@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/bestruirui/octopus/internal/conf"
 	"github.com/bestruirui/octopus/internal/db"
 	"github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/utils/log"
@@ -76,6 +78,9 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	if err := conn.Find(&d.SiteModels).Error; err != nil {
 		return nil, fmt.Errorf("export site_models: %w", err)
 	}
+	if err := conn.Find(&d.SiteModelStateOverrides).Error; err != nil {
+		return nil, fmt.Errorf("export site_model_state_overrides: %w", err)
+	}
 	if err := conn.Find(&d.SiteChannelBindings).Error; err != nil {
 		return nil, fmt.Errorf("export site_channel_bindings: %w", err)
 	}
@@ -93,26 +98,8 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	}
 
 	if includeStats {
-		if err := conn.Find(&d.StatsTotal).Error; err != nil {
-			return nil, fmt.Errorf("export stats_total: %w", err)
-		}
-		if err := conn.Find(&d.StatsDaily).Error; err != nil {
-			return nil, fmt.Errorf("export stats_daily: %w", err)
-		}
-		if err := conn.Find(&d.StatsHourly).Error; err != nil {
-			return nil, fmt.Errorf("export stats_hourly: %w", err)
-		}
-		if err := conn.Find(&d.StatsModel).Error; err != nil {
-			return nil, fmt.Errorf("export stats_model: %w", err)
-		}
-		if err := conn.Find(&d.StatsChannel).Error; err != nil {
-			return nil, fmt.Errorf("export stats_channel: %w", err)
-		}
-		if err := conn.Find(&d.StatsAPIKey).Error; err != nil {
-			return nil, fmt.Errorf("export stats_api_key: %w", err)
-		}
-		if err := conn.Find(&d.StatsSiteModelHourly).Error; err != nil {
-			return nil, fmt.Errorf("export stats_site_model_hourly: %w", err)
+		if err := exportStatsSnapshot(ctx, d); err != nil {
+			return nil, err
 		}
 	}
 
@@ -123,6 +110,44 @@ func DBExportAll(ctx context.Context, includeLogs, includeStats bool) (*model.DB
 	}
 
 	return d, nil
+}
+
+type statsDumpTable struct {
+	name string
+	rows any
+}
+
+func statsDumpTables(d *model.DBDump) []statsDumpTable {
+	return []statsDumpTable{
+		{"stats_total", &d.StatsTotal},
+		{"stats_daily", &d.StatsDaily},
+		{"stats_hourly", &d.StatsHourly},
+		{"stats_model", &d.StatsModel},
+		{"stats_channel", &d.StatsChannel},
+		{"stats_api_key", &d.StatsAPIKey},
+		{"stats_site_model_hourly", &d.StatsSiteModelHourly},
+	}
+}
+
+// 两种格式共用同一组表。落库和读取期间排除清空及其他保存，写客户端前释放锁。
+func exportStatsSnapshot(ctx context.Context, d *model.DBDump) error {
+	return withStatsSnapshot(ctx, func(tx *gorm.DB) error {
+		for _, table := range statsDumpTables(d) {
+			if err := tx.Find(table.rows).Error; err != nil {
+				return fmt.Errorf("export %s: %w", table.name, err)
+			}
+		}
+		return nil
+	})
+}
+
+func withStatsSnapshot(ctx context.Context, read func(*gorm.DB) error) error {
+	statsPersistenceLock.Lock()
+	defer statsPersistenceLock.Unlock()
+	if err := statsSaveDBLocked(ctx); err != nil {
+		return fmt.Errorf("flush stats before export: %w", err)
+	}
+	return db.GetDB().WithContext(ctx).Transaction(read)
 }
 
 func exportRelayLogsFromMemory(ctx context.Context, d *model.DBDump) error {
@@ -137,6 +162,41 @@ func exportRelayLogsFromMemory(ctx context.Context, d *model.DBDump) error {
 	}
 	d.RelayLogs = append(d.RelayLogs, result.Logs...)
 	return nil
+}
+
+// DBImportAndRefresh 在恢复统计到刷新缓存之间排除定时保存、导出落库和清空。
+func DBImportAndRefresh(ctx context.Context, dump *model.DBDump) (*model.DBImportResult, error) {
+	importDump := DBImportIncremental
+	if dump != nil && dump.IncludeStats {
+		importDump = importWithStats
+	}
+	result, err := importDump(ctx, dump)
+	if err != nil {
+		return result, err
+	}
+	return result, RefreshCache(false)
+}
+
+func importWithStats(ctx context.Context, dump *model.DBDump) (*model.DBImportResult, error) {
+	statsPersistenceLock.Lock()
+	defer statsPersistenceLock.Unlock()
+	statsRestoreLock.Lock()
+	defer statsRestoreLock.Unlock()
+	// 先保存未覆盖的本地行。随后仍由导入事务决定各表覆盖或保留规则。
+	if err := statsSaveDBLocked(ctx); err != nil {
+		return nil, fmt.Errorf("flush stats before import: %w", err)
+	}
+	result, err := DBImportIncremental(ctx, dump)
+	if err != nil {
+		return nil, err
+	}
+	statsDailyCacheLock.Lock()
+	statsDailyGeneration++
+	statsDailyCacheLock.Unlock()
+	// 提交后优先刷新统计，不受客户端断开影响，也无需等待其他配置缓存刷新。
+	refreshCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), conf.CacheInitTimeout())
+	defer cancel()
+	return result, statsRefreshCache(refreshCtx)
 }
 
 func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImportResult, error) {
@@ -369,6 +429,23 @@ func DBImportIncremental(ctx context.Context, dump *model.DBDump) (*model.DBImpo
 				return fmt.Errorf("import site_models: %w", err)
 			}
 			res.RowsAffected["site_models"]++
+		}
+
+		// 即使模型暂时从上游消失，用户的显式启停选择也要保留。
+		var overrides []model.SiteModelStateOverride
+		for _, row := range dump.SiteModelStateOverrides {
+			id, ok := accountIDMap[row.SiteAccountID]
+			if !ok {
+				continue
+			}
+			row.ID = 0
+			row.SiteAccountID = id
+			overrides = append(overrides, row)
+		}
+		if n, err := createDoNothing(tx, overrides); err != nil {
+			return fmt.Errorf("import site_model_state_overrides: %w", err)
+		} else {
+			res.RowsAffected["site_model_state_overrides"] = n
 		}
 
 		// 9. SiteChannelBindings (remap all FKs, dedup by both unique constraints)
@@ -803,6 +880,36 @@ func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 	return result.RowsAffected, result.Error
 }
 
+// 逐表压缩到临时文件，释放本表后再读下一张。慢客户端下载期间不持有数据库事务或统计锁。
+func stageStatsZip(ctx context.Context, file *os.File) (*zip.Reader, error) {
+	zw := zip.NewWriter(file)
+	err := withStatsSnapshot(ctx, func(tx *gorm.DB) error {
+		var dump model.DBDump
+		for _, table := range statsDumpTables(&dump) {
+			if err := tx.Find(table.rows).Error; err != nil {
+				return fmt.Errorf("export %s: %w", table.name, err)
+			}
+			if err := writeZipJSON(zw, table.name+".json", table.rows); err != nil {
+				return err
+			}
+			dump = model.DBDump{}
+		}
+		return nil
+	})
+	closeErr := zw.Close()
+	if err != nil {
+		return nil, err
+	}
+	if closeErr != nil {
+		return nil, closeErr
+	}
+	info, err := file.Stat()
+	if err != nil {
+		return nil, err
+	}
+	return zip.NewReader(file, info.Size())
+}
+
 // DBExportZip streams the database dump as a ZIP archive. Database tables become
 // JSON files; when requested, the current process-local relay log snapshot (at
 // most relayLogRecentMaxSize completed records plus any active requests) becomes
@@ -810,6 +917,19 @@ func createUpsertSettings(tx *gorm.DB, rows []model.Setting) (int64, error) {
 // is consumed once, so failures partway through cannot return a JSON error to the
 // client; callers should validate inputs before invoking.
 func DBExportZip(ctx context.Context, w io.Writer, includeLogs, includeStats bool) (err error) {
+	var snapshot *zip.Reader
+	if includeStats {
+		file, err := os.CreateTemp("", "octopus-stats-*.zip")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file.Name())
+		defer file.Close()
+		snapshot, err = stageStatsZip(ctx, file)
+		if err != nil {
+			return err
+		}
+	}
 	zw := zip.NewWriter(w)
 	defer func() {
 		if closeErr := zw.Close(); closeErr != nil && err == nil {
@@ -854,6 +974,9 @@ func DBExportZip(ctx context.Context, w io.Writer, includeLogs, includeStats boo
 	if err := writeZipTable(ctx, zw, conn, "site_models.json", &[]model.SiteModel{}); err != nil {
 		return err
 	}
+	if err := writeZipTable(ctx, zw, conn, "site_model_state_overrides.json", &[]model.SiteModelStateOverride{}); err != nil {
+		return err
+	}
 	if err := writeZipTable(ctx, zw, conn, "site_channel_bindings.json", &[]model.SiteChannelBinding{}); err != nil {
 		return err
 	}
@@ -871,26 +994,13 @@ func DBExportZip(ctx context.Context, w io.Writer, includeLogs, includeStats boo
 	}
 
 	if includeStats {
-		if err := writeZipTable(ctx, zw, conn, "stats_total.json", &[]model.StatsTotal{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_daily.json", &[]model.StatsDaily{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_hourly.json", &[]model.StatsHourly{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_model.json", &[]model.StatsModel{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_channel.json", &[]model.StatsChannel{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_api_key.json", &[]model.StatsAPIKey{}); err != nil {
-			return err
-		}
-		if err := writeZipTable(ctx, zw, conn, "stats_site_model_hourly.json", &[]model.StatsSiteModelHourly{}); err != nil {
-			return err
+		for _, file := range snapshot.File {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			if err := zw.Copy(file); err != nil {
+				return err
+			}
 		}
 	}
 

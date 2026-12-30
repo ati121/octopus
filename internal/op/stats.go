@@ -20,6 +20,7 @@ import (
 
 var statsDailyCache model.StatsDaily
 var statsDailyCacheLock sync.RWMutex
+var statsDailyGeneration uint64 // 受 statsDailyCacheLock 保护，清空后旧的跨日快照失效。
 
 var statsTotalCache model.StatsTotal
 var statsTotalCacheLock sync.RWMutex
@@ -42,6 +43,9 @@ var statsAPIKeyCacheNeedUpdateLock sync.Mutex
 // Serializes stats persistence with destructive resets so an older snapshot
 // cannot be written back after a reset completes.
 var statsPersistenceLock sync.Mutex
+
+// 只在含统计恢复时独占；日常保存和导出不阻塞请求记账。
+var statsRestoreLock sync.RWMutex
 
 // pendingDailyOverrides holds prev-day StatsDaily snapshots whose persistence
 // failed. Retried on the next StatsSaveDB cycle so a rollover snapshot is
@@ -95,7 +99,10 @@ func StatsSaveDBTask() {
 func StatsSaveDB(ctx context.Context) error {
 	statsPersistenceLock.Lock()
 	defer statsPersistenceLock.Unlock()
+	return statsSaveDBLocked(ctx)
+}
 
+func statsSaveDBLocked(ctx context.Context) error {
 	if err := flushPendingDailyOverrides(ctx); err != nil {
 		return err
 	}
@@ -234,9 +241,13 @@ func persistStatsSnapshots(
 	return nil
 }
 
-func statsSaveDBWithDailyOverride(ctx context.Context, dailyOverride model.StatsDaily) error {
+func statsSaveDBWithDailyOverride(ctx context.Context, dailyOverride model.StatsDaily, generation uint64) error {
 	statsPersistenceLock.Lock()
 	defer statsPersistenceLock.Unlock()
+	// 清空也持有持久化锁，因此检查通过后直到写入结束都不会再切换代次。
+	if generation != statsDailyGeneration {
+		return nil
+	}
 
 	statsTotalCacheLock.RLock()
 	totalSnap := statsTotalCache
@@ -306,24 +317,31 @@ func restoreStatsDirtyIDs(channelIDs []int, modelIDs []int, apiKeyIDs []int) {
 }
 
 func StatsDailyUpdate(ctx context.Context, metrics model.StatsMetrics) error {
+	statsRestoreLock.RLock()
 	today := time.Now().Format("20060102")
 
 	statsDailyCacheLock.Lock()
 	if statsDailyCache.Date == today {
 		statsDailyCache.StatsMetrics.Add(metrics)
 		statsDailyCacheLock.Unlock()
+		statsRestoreLock.RUnlock()
 		return nil
 	}
 
 	prevDaily := statsDailyCache
+	generation := statsDailyGeneration
 	statsDailyCache = model.StatsDaily{Date: today}
 	statsDailyCache.StatsMetrics.Add(metrics)
 	statsDailyCacheLock.Unlock()
+	// 恢复先获取持久化锁，不能持有读锁等待跨日落库。
+	statsRestoreLock.RUnlock()
 
-	return statsSaveDBWithDailyOverride(ctx, prevDaily)
+	return statsSaveDBWithDailyOverride(ctx, prevDaily, generation)
 }
 
 func StatsTotalUpdate(metrics model.StatsMetrics) error {
+	statsRestoreLock.RLock()
+	defer statsRestoreLock.RUnlock()
 	statsTotalCacheLock.Lock()
 	defer statsTotalCacheLock.Unlock()
 	if statsTotalCache.ID == 0 {
@@ -334,6 +352,8 @@ func StatsTotalUpdate(metrics model.StatsMetrics) error {
 }
 
 func StatsChannelUpdate(channelID int, metrics model.StatsMetrics, names ...string) error {
+	statsRestoreLock.RLock()
+	defer statsRestoreLock.RUnlock()
 	channel, _ := channelCache.Get(channelID)
 	if channel.Name == "" && len(names) > 0 {
 		channel.Name = names[0]
@@ -361,6 +381,8 @@ func StatsChannelUpdate(channelID int, metrics model.StatsMetrics, names ...stri
 }
 
 func StatsHourlyUpdate(metrics model.StatsMetrics) error {
+	statsRestoreLock.RLock()
+	defer statsRestoreLock.RUnlock()
 	now := time.Now()
 	nowHour := now.Hour()
 	todayDate := time.Now().Format("20060102")
@@ -380,6 +402,8 @@ func StatsHourlyUpdate(metrics model.StatsMetrics) error {
 }
 
 func StatsModelUpdate(stats model.StatsModel) error {
+	statsRestoreLock.RLock()
+	defer statsRestoreLock.RUnlock()
 	statsModelCache.Update(stats.ID, func(modelCache model.StatsModel, ok bool) model.StatsModel {
 		if !ok {
 			modelCache = model.StatsModel{
@@ -435,6 +459,8 @@ func StatsModelList() []model.StatsModel {
 }
 
 func StatsAPIKeyUpdate(apiKeyID int, metrics model.StatsMetrics) error {
+	statsRestoreLock.RLock()
+	defer statsRestoreLock.RUnlock()
 	statsAPIKeyCache.Update(apiKeyID, func(apiKeyCache model.StatsAPIKey, ok bool) model.StatsAPIKey {
 		if !ok {
 			apiKeyCache = model.StatsAPIKey{APIKeyID: apiKeyID}
@@ -578,6 +604,7 @@ func StatsClear(ctx context.Context) error {
 	statsTotalCache = model.StatsTotal{ID: 1}
 	statsTotalCacheLock.Unlock()
 	statsDailyCacheLock.Lock()
+	statsDailyGeneration++
 	statsDailyCache = model.StatsDaily{Date: today}
 	statsDailyCacheLock.Unlock()
 	statsHourlyCacheLock.Lock()

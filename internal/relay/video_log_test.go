@@ -65,6 +65,9 @@ func TestVideoLogFallbackOnlyQueriesOriginalRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	tracker.poll(key)
+	// A client GET that started before the 429 can still arrive after it.
+	tracker.observe(&task, key.id, videoObservation{status: "in_progress", progress: 33}, "")
+	tracker.observe(&task, key.id, videoObservation{}, "20")
 	if len(tracker.due(time.Now().Add(time.Minute))) != 0 || len(tracker.due(time.Now().Add(95*time.Second))) != 1 {
 		t.Fatal("fallback ignored rate-limit delay")
 	}

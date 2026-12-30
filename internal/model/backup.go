@@ -33,6 +33,9 @@ type DBDump struct {
 	StatsSiteModelHourly []StatsSiteModelHourly `json:"stats_site_model_hourly,omitempty"`
 
 	RelayLogs []RelayLog `json:"relay_logs,omitempty"`
+
+	// 旧备份没有显式例外；不能从派生的 SiteModels.Disabled 反推手动选择。
+	SiteModelStateOverrides []SiteModelStateOverride `json:"site_model_state_overrides,omitempty"`
 }
 
 type DBImportResult struct {

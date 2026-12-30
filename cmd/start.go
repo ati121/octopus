@@ -2,7 +2,8 @@ package cmd
 
 import (
 	"context"
-	"os"
+	"fmt"
+	"sync"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/conf"
@@ -19,61 +20,89 @@ import (
 
 var cfgFile string
 
-// ensureIndexShutdownGrace 是 shutdown 时给 relay-log-ensure-indexes goroutine
-// 自我退出留的最长时间。docker stop 默认 grace period 10s，给 SQLite 的
-// sqlite3_interrupt 留出 ~3s 应对正在进行的 CREATE INDEX，其它时间留给后续
-// shutdown hook（db.Close 等）。
-const ensureIndexShutdownGrace = 3 * time.Second
+// 总预算 9 秒，HTTP、调度和启动任务共享前 5 秒，留出 4 秒保存和关库。
+const drainGrace = 5 * time.Second
+
+func drainWork(ctx context.Context, scheduled, startup <-chan struct{}, closeHTTP func() error) error {
+	httpDone := make(chan error, 1)
+	go func() { httpDone <- closeHTTP() }()
+	var err error
+	for scheduled != nil || startup != nil || httpDone != nil {
+		select {
+		case <-scheduled:
+			scheduled = nil
+		case <-startup:
+			startup = nil
+		case err = <-httpDone:
+			httpDone = nil
+		case <-ctx.Done():
+			return fmt.Errorf("shutdown drain incomplete (scheduled=%t startup=%t HTTP=%t, HTTP error=%v): %w", scheduled != nil, startup != nil, httpDone != nil, err, ctx.Err())
+		}
+	}
+	return err
+}
 
 var startCmd = &cobra.Command{
 	Use:   "start",
 	Short: "Start " + conf.APP_NAME,
-	PreRun: func(cmd *cobra.Command, args []string) {
+	PreRunE: func(cmd *cobra.Command, args []string) error {
 		conf.PrintBanner()
-		conf.Load(cfgFile)
+		if err := conf.Load(cfgFile); err != nil {
+			return fmt.Errorf("load config: %w", err)
+		}
 		log.Configure(log.Config{
 			Level:           conf.AppConfig.Log.Level,
 			Format:          conf.AppConfig.Log.Format,
 			Caller:          conf.AppConfig.Log.Caller,
 			StacktraceLevel: conf.AppConfig.Log.StacktraceLevel,
 		})
+		return nil
 	},
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
 		shutdown.Init(log.Logger)
+		defer shutdown.Shutdown()
 		if err := db.InitDB(conf.AppConfig.Database.Type, conf.AppConfig.Database.Path, conf.IsDebug()); err != nil {
-			log.Errorf("database init error: %v", err)
-			os.Exit(1)
+			return fmt.Errorf("database init error: %w", err)
 		}
 		shutdown.Register(db.Close)
 
 		if err := op.InitCache(); err != nil {
-			log.Errorf("cache init error: %v", err)
-			shutdown.Shutdown()
-			os.Exit(1)
+			return fmt.Errorf("cache init error: %w", err)
 		}
 		shutdown.Register(op.SaveCache)
 
 		if err := op.UserInit(); err != nil {
-			log.Errorf("user init error: %v", err)
-			shutdown.Shutdown()
-			os.Exit(1)
+			return fmt.Errorf("user init error: %w", err)
 		}
 
-		if err := server.Start(); err != nil {
-			log.Errorf("server start error: %v", err)
-			shutdown.Shutdown()
-			os.Exit(1)
-		}
-		shutdown.Register(server.Close)
+		// Install all cleanup hooks before an update request can trigger restart.
+		ctx, cancel := context.WithCancel(cmd.Context())
+		var jobs sync.WaitGroup
+		ready := make(chan struct{})
 		shutdown.Register(func() error {
-			relay.CloseUpstreamWS()
-			return nil
+			deadline, stop := context.WithTimeout(context.Background(), drainGrace)
+			defer stop()
+			scheduled := task.Stop()
+			cancel()
+			done := make(chan struct{})
+			go func() { <-ready; jobs.Wait(); close(done) }()
+			return drainWork(deadline, scheduled, done, func() error {
+				err := server.Close()
+				relay.CloseUpstreamWS()
+				return err
+			})
 		})
+		if err := server.Start(); err != nil {
+			close(ready)
+			return fmt.Errorf("server start error: %w", err)
+		}
 
 		task.Init()
 		safe.Go("task-runner", task.RUN)
+		jobs.Add(2)
 		safe.Go("stats-site-model-backfill", func() {
-			op.StatsSiteModelBackfill(cmd.Context())
+			defer jobs.Done()
+			op.StatsSiteModelBackfill(ctx)
 		})
 
 		// relay-log-ensure-indexes 是一个有限任务，但 CREATE INDEX 期间会持有
@@ -83,25 +112,14 @@ var startCmd = &cobra.Command{
 		//      modernc.org/sqlite 的 sqlite3_interrupt，SQLite 在下一个安全检查点
 		//      放弃当前操作。
 		//   3. shutdown.Register 等 goroutine 真正 return，再让 db.Close 关连接。
-		//      最多等 ensureIndexShutdownGrace；超时只 warn 不挂，避免 docker stop 被卡。
-		ensureIndexCtx, stopEnsureIndexes := context.WithCancel(context.Background())
-		ensureIndexDone := make(chan struct{})
-		shutdown.Register(func() error {
-			stopEnsureIndexes()
-			select {
-			case <-ensureIndexDone:
-				return nil
-			case <-time.After(ensureIndexShutdownGrace):
-				log.Warnf("relay-log-ensure-indexes did not exit within %s; continuing shutdown anyway", ensureIndexShutdownGrace)
-				return nil
-			}
-		})
+		//      与其他工作共享 drainGrace，到期记录错误并继续保存。
 		safe.Go("relay-log-ensure-indexes", func() {
-			defer close(ensureIndexDone)
-			op.RelayLogEnsureIndexes(ensureIndexCtx)
+			defer jobs.Done()
+			op.RelayLogEnsureIndexes(ctx)
 		})
-
+		close(ready)
 		shutdown.Listen()
+		return nil
 	},
 }
 

@@ -30,10 +30,11 @@ type videoLogKey struct {
 }
 
 type videoLog struct {
-	entry    model.RelayLog
-	created  int64
-	expires  int64
-	nextPoll time.Time
+	entry      model.RelayLog
+	created    int64
+	expires    int64
+	nextPoll   time.Time
+	retryUntil time.Time // Provider floor, independent of due's transient reservation.
 }
 
 type videoLogTracker struct {
@@ -143,6 +144,11 @@ func (t *videoLogTracker) updateLocked(key videoLogKey, job *videoLog, o videoOb
 			o.status = "unconfirmed"
 		default:
 			job.nextPoll = nextVideoPoll(now, retryAfter)
+			if job.nextPoll.Before(job.retryUntil) {
+				job.nextPoll = job.retryUntil
+			} else if retryAfter != "" {
+				job.retryUntil = job.nextPoll
+			}
 			if o.status != "" && v.Status != "in_progress" {
 				v.Status = o.status
 			}

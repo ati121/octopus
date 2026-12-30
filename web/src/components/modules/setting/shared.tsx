@@ -49,7 +49,8 @@ export function useSettingField(key: string, mirrorKeys?: readonly string[]) {
 
     const save = useCallback(() => commit(value), [commit, value]);
 
-    return { value, setValue, save, commit };
+    const reset = useCallback(() => setValue(initial.current), []);
+    return { value, setValue, save, commit, reset };
 }
 
 // 开关型设置项：切换立即保存，失败回滚。

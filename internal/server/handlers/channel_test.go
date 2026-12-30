@@ -19,6 +19,62 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func TestChannelSyncOutcomes(t *testing.T) {
+	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "sync.db"), false); err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := op.InitCache(); err != nil {
+		t.Fatal(err)
+	}
+	check := func(status, succeeded, failed int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest(http.MethodPost, "/api/v1/channel/sync", nil)
+		syncChannel(c)
+		var body struct {
+			Data map[string]int `json:"data"`
+		}
+		if w.Code != status || json.Unmarshal(w.Body.Bytes(), &body) != nil || (status == 200 && (len(body.Data) != 2 || body.Data["succeeded"] != succeeded || body.Data["failed"] != failed)) {
+			t.Fatalf("want %d (%d/%d), got %d %s", status, succeeded, failed, w.Code, w.Body.String())
+		}
+	}
+	check(200, 0, 0)
+	var recoverUpstream atomic.Bool
+	var conflict atomic.Int32
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bad" && !recoverUpstream.Load() {
+			if conflict.CompareAndSwap(0, -1) {
+				recorder := httptest.NewRecorder()
+				ctx, _ := gin.CreateTestContext(recorder)
+				ctx.Request = httptest.NewRequest(http.MethodPost, "/api/v1/channel/sync", nil)
+				syncChannel(ctx)
+				conflict.Store(int32(recorder.Code))
+			}
+			w.WriteHeader(503)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[{"id":"new"}]}`))
+	}))
+	defer s.Close()
+	for i, path := range []string{"/bad", "/good"} {
+		ch := &model.Channel{Name: path, AutoSync: true, Enabled: true, Model: "old", ModelListPath: path, BaseUrls: []model.BaseUrl{{URL: s.URL + "/v1"}}, Keys: []model.ChannelKey{{Enabled: true, ChannelKey: "fixture"}}}
+		if err := op.ChannelCreate(ch, t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			check(502, 0, 1)
+			if conflict.Load() != http.StatusConflict {
+				t.Fatalf("concurrent sync status=%d", conflict.Load())
+			}
+		}
+	}
+	check(200, 1, 1)
+	recoverUpstream.Store(true)
+	check(200, 2, 0)
+}
+
 func TestChannelFailoverRejectsExtraKeysAndBadURLs(t *testing.T) {
 	if err := db.InitDB("sqlite", filepath.Join(t.TempDir(), "lines.db"), false); err != nil {
 		t.Fatal(err)

@@ -9,6 +9,7 @@ import { Switch } from '@/components/ui/switch';
 import { toast } from '@/components/common/Toast';
 import { SettingKey, useExportDB, useImportDB } from '@/api/endpoints/setting';
 import { useClearLogs } from '@/api/endpoints/log';
+import { maxStatsSaveMinutes, validStatsInterval } from '@/lib/stats-period';
 import { SettingCard, SettingRow, SettingSection, useSettingField } from './shared';
 
 export function SettingData() {
@@ -86,9 +87,19 @@ export function SettingData() {
             <SettingRow icon={Clock} label={t('statsSaveInterval.label')}>
                 <Input
                     type="number"
+                    min={1}
+                    step={1}
+                    max={maxStatsSaveMinutes}
                     value={statsInterval.value}
                     onChange={(e) => statsInterval.setValue(e.target.value)}
-                    onBlur={statsInterval.save}
+                    onBlur={() => {
+                        if (!validStatsInterval(statsInterval.value)) {
+                            statsInterval.reset();
+                            toast.error(t('statsSaveInterval.invalid', { max: maxStatsSaveMinutes }));
+                            return;
+                        }
+                        void statsInterval.save();
+                    }}
                     placeholder={t('statsSaveInterval.placeholder')}
                     className="w-48 rounded-xl"
                 />

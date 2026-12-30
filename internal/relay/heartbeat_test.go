@@ -2,16 +2,87 @@ package relay
 
 import (
 	"bytes"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	dbmodel "github.com/bestruirui/octopus/internal/model"
 	"github.com/bestruirui/octopus/internal/op"
+	"github.com/bestruirui/octopus/internal/transformer/inbound"
 	"github.com/gin-gonic/gin"
 )
+
+// Keep the first heartbeat in Write while the upstream finishes. Isolate
+// headers and writes so even a broken handoff cannot race the recorder.
+type heartbeatBarrier struct {
+	gin.ResponseWriter
+	first, release chan struct{}
+	writes         atomic.Int32
+	overlap        atomic.Bool
+}
+
+func (w *heartbeatBarrier) Header() http.Header {
+	if w.writes.Load() > 0 {
+		w.checkHandoff()
+	}
+	return http.Header{}
+}
+func (w *heartbeatBarrier) checkHandoff() {
+	select {
+	case <-w.release:
+	default:
+		w.overlap.Store(true)
+	}
+}
+func (w *heartbeatBarrier) Flush() {}
+func (w *heartbeatBarrier) Write(p []byte) (int, error) {
+	if w.writes.Add(1) == 1 {
+		close(w.first)
+		<-w.release
+	} else {
+		w.checkHandoff()
+	}
+	return len(p), nil
+}
+
+func TestHandlerHeartbeatHandoff(t *testing.T) {
+	for _, status := range []int{200, 400} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			c, _ := newTestGinContext(t)
+			w := &heartbeatBarrier{ResponseWriter: c.Writer, first: make(chan struct{}), release: make(chan struct{})}
+			c.Writer = w
+			up := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
+				select {
+				case <-w.first:
+				case <-time.After(4 * time.Second):
+					t.Error("missing heartbeat")
+				}
+				time.AfterFunc(300*time.Millisecond, func() { close(w.release) })
+				if status == 400 {
+					out.Header().Set("Content-Type", "application/json")
+					out.WriteHeader(status)
+					io.WriteString(out, `{"error":{"message":"bad request","type":"invalid_request_error"}}`)
+					return
+				}
+				out.Header().Set("Content-Type", "text/event-stream")
+				io.WriteString(out, `data: {"type":"response.output_text.delta","delta":"ok"}`+"\n\n"+`data: {"type":"response.completed","response":{"id":"resp_line","object":"response","status":"completed","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}}`+"\n\n")
+			}))
+			defer up.Close()
+			setupResponsesReasoningRoute(t, up.URL)
+			setHeartbeatSettings(t, "10", "1")
+			c.Request = httptest.NewRequest("POST", "/v1/responses", strings.NewReader(`{"model":"alias","input":"hello","stream":true}`))
+			c.Request.Header.Set("Content-Type", "application/json")
+			Handler(inbound.InboundTypeOpenAIResponse, c)
+			if w.overlap.Load() || w.writes.Load() < 2 {
+				t.Fatalf("overlap=%t writes=%d", w.overlap.Load(), w.writes.Load())
+			}
+		})
+	}
+}
 
 func newTestGinContext(t *testing.T) (*gin.Context, *httptest.ResponseRecorder) {
 	t.Helper()

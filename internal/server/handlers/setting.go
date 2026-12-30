@@ -83,20 +83,8 @@ func setSetting(c *gin.Context) {
 		return
 	}
 	switch setting.Key {
-	case model.SettingKeySyncLLMInterval:
-		hours, err := strconv.Atoi(setting.Value)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		task.Update(string(setting.Key), time.Duration(hours)*time.Hour)
-	case model.SettingKeySiteSyncInterval, model.SettingKeySiteCheckinInterval:
-		hours, err := strconv.Atoi(setting.Value)
-		if err != nil {
-			resp.Error(c, http.StatusBadRequest, err.Error())
-			return
-		}
-		task.Update(string(setting.Key), time.Duration(hours)*time.Hour)
+	case model.SettingKeySyncLLMInterval, model.SettingKeySiteSyncInterval, model.SettingKeySiteCheckinInterval, model.SettingKeyStatsSaveInterval:
+		task.RefreshInterval(setting.Key)
 	case model.SettingKeyProjectedChannelAutoGroupEnabled:
 		mode, _ := model.ParseAutoGroupSettingValue(setting.Value)
 		if mode != model.AutoGroupTypeNone && projectedAutoGroupQueued.CompareAndSwap(false, true) {
@@ -246,16 +234,21 @@ func importDB(c *gin.Context) {
 		}
 	}
 
-	result, err := op.DBImportIncremental(c.Request.Context(), &dump)
-	if err != nil {
+	result, err := op.DBImportAndRefresh(c.Request.Context(), &dump)
+	if err != nil && result == nil {
 		resp.Error(c, http.StatusBadRequest, err.Error())
 		return
 	}
 
-	if err := op.InitCache(); err != nil {
+	if err != nil {
 		log.Warnf("cache refresh after import failed: %v", err)
+		resp.Error(c, http.StatusInternalServerError, "import committed but cache refresh failed")
+		return
 	}
 
+	for _, setting := range dump.Settings {
+		task.RefreshInterval(setting.Key)
+	}
 	resp.Success(c, result)
 }
 
@@ -275,6 +268,7 @@ func decodeDBDump(body []byte, dump *model.DBDump) error {
 		len(dump.SiteTokens) == 0 &&
 		len(dump.SiteUserGroups) == 0 &&
 		len(dump.SiteModels) == 0 &&
+		len(dump.SiteModelStateOverrides) == 0 &&
 		len(dump.SiteChannelBindings) == 0 &&
 		len(dump.Groups) == 0 &&
 		len(dump.GroupItems) == 0 &&

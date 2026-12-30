@@ -1,8 +1,11 @@
 package server
 
 import (
+	"context"
 	"fmt"
+	"net"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/bestruirui/octopus/internal/conf"
@@ -18,9 +21,22 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-var httpSrv http.Server
+var httpSrv *service
+
+type service struct {
+	*http.Server
+	cancel  context.CancelFunc
+	mu      sync.Mutex
+	closing bool
+	active  sync.WaitGroup
+}
 
 func Start() error {
+	addr := net.JoinHostPort(conf.AppConfig.Server.Host, fmt.Sprint(conf.AppConfig.Server.Port))
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
 	if conf.IsDebug() {
 		gin.SetMode(gin.DebugMode)
 	} else {
@@ -63,15 +79,14 @@ func Start() error {
 	r.Use(middleware.Cors())
 	r.Use(middleware.StaticEmbed("/", static.StaticFS))
 
-	router.RegisterAll(r)
-
-	httpSrv.Addr = fmt.Sprintf("%s:%d", conf.AppConfig.Server.Host, conf.AppConfig.Server.Port)
-	httpSrv.Handler = r
-	httpSrv.ReadHeaderTimeout = 10 * time.Second
-	httpSrv.IdleTimeout = 2 * time.Minute
-	httpSrv.MaxHeaderBytes = 1 << 20
+	if err := router.RegisterAll(r); err != nil {
+		ln.Close()
+		return err
+	}
+	httpSrv = newService(r)
+	s := httpSrv
 	safe.Go("http-listen", func() {
-		if err := httpSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+		if err := s.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Errorf("http server listen and serve error: %v", err)
 		}
 	})
@@ -79,5 +94,54 @@ func Start() error {
 }
 
 func Close() error {
-	return httpSrv.Close()
+	if httpSrv == nil {
+		return nil
+	}
+	return httpSrv.drain(4*time.Second, time.Second)
+}
+
+func newService(handler http.Handler) *service {
+	ctx, cancel := context.WithCancel(context.Background())
+	s := &service{Server: &http.Server{
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       2 * time.Minute,
+		MaxHeaderBytes:    1 << 20,
+	}, cancel: cancel}
+	// Shutdown does not wait for hijacked WebSocket handlers. Gate admission
+	// so no new Add can race Wait, even after a forced connection close.
+	s.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		s.mu.Lock()
+		if s.closing {
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusServiceUnavailable)
+			return
+		}
+		s.active.Add(1)
+		s.mu.Unlock()
+		defer s.active.Done()
+		handler.ServeHTTP(w, r)
+	})
+	return s
+}
+
+func (s *service) drain(grace, cleanup time.Duration) error {
+	s.mu.Lock()
+	s.closing = true
+	s.mu.Unlock()
+	ctx, stop := context.WithTimeout(context.Background(), grace)
+	defer stop()
+	err := s.Shutdown(ctx)
+	s.cancel()
+	if err != nil {
+		_ = s.Close()
+	}
+	done := make(chan struct{})
+	go func() { s.active.Wait(); close(done) }()
+	select {
+	case <-done:
+		return err
+	case <-time.After(cleanup):
+		return fmt.Errorf("HTTP handlers still running after cancellation: %w", context.DeadlineExceeded)
+	}
 }

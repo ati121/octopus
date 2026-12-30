@@ -2,6 +2,7 @@ package sitesync
 
 import (
 	"context"
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -412,6 +413,14 @@ func TestPersistSyncSnapshotPreservesAndAppliesGroupModelFilter(t *testing.T) {
 
 // 没有配置正则的分组必须完全不受影响：手动停用的模型不能被每轮同步重新启用。
 func TestPersistSyncSnapshotWithoutFilterKeepsManualDisabledState(t *testing.T) {
+	testManualDisabledState(t, false)
+}
+
+func TestPersistSyncSnapshotAfterBackup(t *testing.T) {
+	testManualDisabledState(t, true)
+}
+
+func testManualDisabledState(t *testing.T, restore bool) {
 	ctx := setupProjectTestDB(t)
 	_, account := createProjectionFixture(t, ctx)
 
@@ -428,6 +437,29 @@ func TestPersistSyncSnapshotWithoutFilterKeepsManualDisabledState(t *testing.T) 
 		t.Fatalf("create existing model failed: %v", err)
 	}
 	seedSiteModelDisabledOverride(t, ctx, account.ID, model.SiteDefaultGroupKey, "gpt-4.1", true)
+	if restore {
+		dump, err := op.DBExportAll(ctx, false, false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		data, err := json.Marshal(dump)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var restored model.DBDump
+		if err := json.Unmarshal(data, &restored); err != nil {
+			t.Fatal(err)
+		}
+		ctx = setupProjectTestDB(t)
+		if _, err := op.DBImportIncremental(ctx, &restored); err != nil {
+			t.Fatal(err)
+		}
+		var row model.SiteModel
+		if err := dbpkg.GetDB().Where("model_name = ?", "gpt-4.1").First(&row).Error; err != nil {
+			t.Fatal(err)
+		}
+		account.ID = row.SiteAccountID
+	}
 
 	snapshot := &syncSnapshot{
 		accessToken: account.AccessToken,

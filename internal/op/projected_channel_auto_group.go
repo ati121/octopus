@@ -3,6 +3,7 @@ package op
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -63,16 +64,17 @@ func EffectiveProjectedChannelAutoGroup(channel model.Channel) model.AutoGroupTy
 
 // ChannelAutoGroupWithMode treats auto grouping as desired state: missing
 // mappings are added and stale mappings for this channel are removed.
-func ChannelAutoGroupWithMode(channel *model.Channel, autoGroup model.AutoGroupType, ctx context.Context) {
+func ChannelAutoGroupWithMode(channel *model.Channel, autoGroup model.AutoGroupType, ctx context.Context) error {
 	if channel == nil || autoGroup == model.AutoGroupTypeNone || autoGroup == model.AutoGroupTypeInherit {
-		return
+		return nil
 	}
 	groups, err := GroupList(ctx)
 	if err != nil {
 		log.Warnf("get group list failed: %v", err)
-		return
+		return err
 	}
 
+	var failures []error
 	channelModelNames := splitChannelModelNames(channel.Model, channel.CustomModel)
 	for _, group := range groups {
 		desired, ok := matchModelsForAutoGroup(autoGroup, group, channelModelNames, channel.ID)
@@ -81,14 +83,17 @@ func ChannelAutoGroupWithMode(channel *model.Channel, autoGroup model.AutoGroupT
 		}
 		if err := reconcileGroupItemsForChannel(group, channel.ID, desired, ctx); err != nil {
 			log.Warnf("auto group reconcile failed (channel=%d group=%d): %v", channel.ID, group.ID, err)
+			failures = append(failures, fmt.Errorf("group %d: %w", group.ID, err))
 		}
 	}
 
 	if autoGroup == model.AutoGroupTypeExact && AutoGroupCreateMissingEnabled() {
 		if err := ensureMissingExactGroups(channel.ID, channelModelNames, groups, ctx); err != nil {
 			log.Warnf("auto group create-missing failed (channel=%d): %v", channel.ID, err)
+			failures = append(failures, err)
 		}
 	}
+	return errors.Join(failures...)
 }
 
 func AutoGroupCreateMissingEnabled() bool {
@@ -285,11 +290,11 @@ func reconcileGroupItemsForChannel(group model.Group, channelID int, desired []s
 	return nil
 }
 
-func ChannelAutoGroup(channel *model.Channel, ctx context.Context) {
+func ChannelAutoGroup(channel *model.Channel, ctx context.Context) error {
 	if channel == nil {
-		return
+		return nil
 	}
-	ChannelAutoGroupWithMode(channel, ResolveChannelAutoGroup(channel.AutoGroup, false), ctx)
+	return ChannelAutoGroupWithMode(channel, ResolveChannelAutoGroup(channel.AutoGroup, false), ctx)
 }
 
 func splitChannelModelNames(values ...string) []string {

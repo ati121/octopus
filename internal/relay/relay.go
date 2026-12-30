@@ -397,6 +397,7 @@ func Handler(inboundType inbound.InboundType, c *gin.Context) {
 
 	// 所有候选通道均失败
 	metrics.SaveWithChannelStats(c.Request.Context(), false, lastErr, iter.Attempts(), false)
+	hb.Hand()
 	if isStream && len(lastResult.DeferredPayload) > 0 {
 		c.Header("Content-Type", "text/event-stream")
 		_, _ = c.Writer.Write(lastResult.DeferredPayload)

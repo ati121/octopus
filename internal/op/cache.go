@@ -9,6 +9,11 @@ import (
 )
 
 func InitCache() error {
+	return RefreshCache(true)
+}
+
+// RefreshCache 导入纯配置时保留尚未落库的统计增量。
+func RefreshCache(includeStats bool) error {
 	ctx, cancel := context.WithTimeout(context.Background(), conf.CacheInitTimeout())
 	defer cancel()
 	if err := settingRefreshCache(ctx); err != nil {
@@ -25,6 +30,9 @@ func InitCache() error {
 	}
 	if err := apiKeyRefreshCache(ctx); err != nil {
 		return fmt.Errorf("api key refresh cache error: %v", err)
+	}
+	if !includeStats {
+		return nil
 	}
 	if err := statsRefreshCache(ctx); err != nil {
 		return fmt.Errorf("stats refresh cache error: %v", err)

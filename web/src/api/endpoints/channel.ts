@@ -3,6 +3,7 @@ import { apiClient } from '../client';
 import { logger } from '@/lib/logger';
 import { formatStatsMetrics, StatsChannel, type StatsMetricsFormatted } from './stats';
 import type { ProxyMode } from './proxy-pool';
+import { channelSyncQueries, type ChannelSyncResult } from '@/lib/channel-sync';
 /**
  * 渠道类型枚举
  */
@@ -455,12 +456,12 @@ export function useSyncChannel() {
     const queryClient = useQueryClient();
     return useMutation({
         mutationFn: async () => {
-            return apiClient.post<null>('/api/v1/channel/sync');
+            return apiClient.post<ChannelSyncResult | null>('/api/v1/channel/sync');
         },
-        onSuccess: () => {
-            logger.log('渠道同步成功');
-            queryClient.invalidateQueries({ queryKey: ['channels', 'last-sync-time'] });
-        },
+        // 即使清理分组失败，模型本身也可能已经写入。
+        onSettled: () => Promise.all(channelSyncQueries.map((queryKey) =>
+            queryClient.invalidateQueries({ queryKey })
+        )),
         onError: (error) => {
             logger.error('渠道同步失败:', error);
         },

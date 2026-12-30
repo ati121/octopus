@@ -6,23 +6,28 @@ import { TrendingUp } from 'lucide-react';
 import { Tabs, TabsList, TabsTrigger, TabsContents, TabsContent } from '@/components/animate-ui/components/animate/tabs';
 import { useHomeViewStore, type RankSortMode } from './store';
 import { formatCount, formatTokens } from '@/lib/utils';
+import { ListStatus } from '@/components/common/ListStatus';
 
 type RankRow = StatsMetricsFormatted & { name: string; channel_id: number; id?: number };
 
-function RankList({ rows, mode }: { rows: RankRow[]; mode: RankSortMode }) {
+function RankList({ query, mode }: { query: {
+    data?: RankRow[]; isError: boolean; isLoading: boolean; refetch: () => void;
+}; mode: RankSortMode }) {
+    const rows = query.data ?? [];
     const t = useTranslations('home.rank');
     const key = mode === 'count' ? 'request_count' : 'total_token';
     const sorted = [...rows].sort((a, b) => b[key].raw - a[key].raw || a.name.localeCompare(b.name) || (a.id ?? a.channel_id) - (b.id ?? b.channel_id));
     const sum = rows.reduce((total, row) => total + row[key].raw, 0);
     const total = (mode === 'count' ? formatCount(sum) : formatTokens(sum)).formatted;
-    if (!rows.length) return (
+    if (!rows.length) return <ListStatus query={query} count={0} retry={query.refetch} empty={
         <div className="flex flex-col items-center justify-center py-8 text-muted-foreground">
             <TrendingUp className="mb-3 size-12 opacity-30" />
             <p className="text-sm">{t('noData')}</p>
         </div>
-    );
+    } />;
     return (
         <div>
+            <ListStatus query={query} count={rows.length} retry={query.refetch} />
             <div className="flex items-center justify-end px-3 pb-2 text-muted-foreground">
                 <span className="mr-2 text-sm font-medium">{t('total')}:</span>
                 <span className="text-base font-semibold">{total.value}<span className="text-xs">{total.unit}</span></span>
@@ -55,8 +60,8 @@ function RankList({ rows, mode }: { rows: RankRow[]; mode: RankSortMode }) {
 }
 
 export function Rank() {
-    const { data: channels = [] } = useStatsChannel();
-    const { data: models = [] } = useStatsModel();
+    const channels = useStatsChannel();
+    const models = useStatsModel();
     const t = useTranslations('home.rank');
     const mode = useHomeViewStore((state) => state.rankSortMode);
     const setMode = useHomeViewStore((state) => state.setRankSortMode);
@@ -76,8 +81,8 @@ export function Rank() {
                         <TabsTrigger value="model">{t('dimensionModel')}</TabsTrigger>
                     </TabsList>
                     <TabsContents>
-                        <TabsContent value="channel"><RankList rows={channels} mode={mode} /></TabsContent>
-                        <TabsContent value="model"><RankList rows={models} mode={mode} /></TabsContent>
+                        <TabsContent value="channel"><RankList query={channels} mode={mode} /></TabsContent>
+                        <TabsContent value="model"><RankList query={models} mode={mode} /></TabsContent>
                     </TabsContents>
                 </Tabs>
             </Tabs>

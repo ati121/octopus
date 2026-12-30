@@ -48,6 +48,6 @@ func channelClient(ctx context.Context, channel *model.Channel) (*http.Client, e
 	}
 }
 
-func ChannelAutoGroup(channel *model.Channel, ctx context.Context) {
-	op.ChannelAutoGroup(channel, ctx)
+func ChannelAutoGroup(channel *model.Channel, ctx context.Context) error {
+	return op.ChannelAutoGroup(channel, ctx)
 }

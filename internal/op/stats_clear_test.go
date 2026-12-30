@@ -8,6 +8,26 @@ import (
 	"github.com/bestruirui/octopus/internal/model"
 )
 
+func TestStatsClearRejectsLateRollover(t *testing.T) {
+	ctx := setupSiteOpTestDB(t)
+	// 模拟跨日已取出昨日快照，等待持久化锁时清空先完成。
+	old := model.StatsDaily{Date: "20240101", StatsMetrics: model.StatsMetrics{RequestSuccess: 7}}
+	generation := statsDailyGeneration
+	if err := StatsClear(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := statsSaveDBWithDailyOverride(ctx, old, generation); err != nil {
+		t.Fatal(err)
+	}
+	if err := StatsSaveDB(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var count int64
+	if err := dbpkg.GetDB().Model(&model.StatsDaily{}).Where("date = ?", old.Date).Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("stale daily rows=%d err=%v", count, err)
+	}
+}
+
 func TestStatsClearResetsAggregatesAndPreservesLogs(t *testing.T) {
 	ctx := setupSiteOpTestDB(t)
 	dbConn := dbpkg.GetDB().WithContext(ctx)

@@ -3,6 +3,7 @@ import { keepPreviousData, useInfiniteQuery, useMutation, useQuery, useQueryClie
 import { apiClient, API_BASE_URL } from '../client';
 import { logger } from '@/lib/logger';
 import { observeLogTiming, type LogTiming } from '@/lib/log-duration';
+import { insertLiveLog, mergeLogPages } from '@/lib/log-cursor';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 /**
@@ -366,22 +367,7 @@ export function useLogs(options: UseLogsOptions = {}) {
         },
     });
 
-    const logs = useMemo(() => {
-        const pages = logsQuery.data?.pages ?? [];
-        const seen = new Set<number>();
-        const merged: RelayLog[] = [];
-
-        for (const page of pages) {
-            for (const log of page.logs) {
-                if (seen.has(log.id)) continue;
-                seen.add(log.id);
-                merged.push(log);
-            }
-        }
-
-        merged.sort((a, b) => b.time - a.time);
-        return merged;
-    }, [logsQuery.data]);
+    const logs = useMemo(() => mergeLogPages(logsQuery.data?.pages ?? []), [logsQuery.data]);
 
     const loadMore = useCallback(async () => {
         if (!logsQuery.hasNextPage) return;
@@ -438,30 +424,11 @@ export function useLogs(options: UseLogsOptions = {}) {
                         queryClient.setQueryData(
                             logsInfiniteQueryKey(pageSize, filters),
                             (old: InfiniteData<CursorPage, LogCursor | null> | undefined) => {
-                                if (!old) {
+                                if (!old?.pages.length) {
                                     return { pages: [{ logs: [log], has_more: false, next_cursor: null }], pageParams: [null] };
                                 }
 
-                                const exists = old.pages.some((p) => p?.logs.some((x) => x.id === log.id));
-                                if (exists) {
-                                    return {
-                                        ...old,
-                                        pages: old.pages.map((page) => ({
-                                            ...page,
-                                            logs: page.logs.map((item) => item.id === log.id ? { ...item, ...log } : item),
-                                        })),
-                                    };
-                                }
-
-                                const firstPage = old.pages[0] ?? { logs: [], has_more: false, next_cursor: null };
-                                const prepended = [log, ...firstPage.logs];
-                                // 长视频生成期间，后续普通请求不应把仍在计时的卡片挤出已加载列表。
-                                const kept = prepended.filter((item, i) => i < pageSize || (item.video && item.processing));
-                                const nextFirstPage = { ...firstPage, logs: kept };
-                                if (prepended.length > pageSize && old.pages.length > 1) {
-                                    queryClient.invalidateQueries({ queryKey: logsInfiniteQueryKey(pageSize, filters) });
-                                }
-                                return { ...old, pages: [nextFirstPage, ...old.pages.slice(1)] };
+                                return { ...old, pages: insertLiveLog(old.pages, log, pageSize) };
                             }
                         );
                     } catch (e) {
@@ -503,6 +470,8 @@ export function useLogs(options: UseLogsOptions = {}) {
         logs,
         isConnected: streamEnabled && isConnected,
         error: streamEnabled ? error : null,
+        listError: logsQuery.isError,
+        nextPageError: logsQuery.isFetchNextPageError,
         hasMore: !!logsQuery.hasNextPage,
         isLoading: logsQuery.isLoading,
         isLoadingMore: logsQuery.isFetchingNextPage,

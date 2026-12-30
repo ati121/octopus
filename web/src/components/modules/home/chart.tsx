@@ -23,6 +23,8 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Trash2 } from 'lucide-react';
 import { toast } from 'sonner';
+import { recentStats } from '@/lib/stats-period';
+import { ListStatus } from '@/components/common/ListStatus';
 
 type Formatted = { value: string; unit: string };
 
@@ -72,8 +74,10 @@ export function StatsChart() {
     const t = useTranslations('home.summary');
 
     const { data: statsTotal } = useStatsTotal();
-    const { data: statsDaily } = useStatsDaily();
-    const { data: statsHourly } = useStatsHourly();
+    const daily = useStatsDaily();
+    const hourly = useStatsHourly();
+    const statsDaily = daily.data;
+    const statsHourly = hourly.data;
     const clearStats = useClearStats();
     const [clearStatsOpen, setClearStatsOpen] = useState(false);
     const [clearStatsFinalOpen, setClearStatsFinalOpen] = useState(false);
@@ -161,7 +165,7 @@ export function StatsChart() {
 
         // 7 / 30 天：聚合 statsDaily
         const days = Number(period);
-        const recent = sortedDaily.slice(-days);
+        const recent = recentStats(sortedDaily, statsHourly?.[0]?.date, days);
         const points: ChartPoint[] = recent.map((stat) => ({
             date: dayjs(stat.date).format('MM/DD'),
             total_token: stat.total_token.raw,
@@ -236,6 +240,10 @@ export function StatsChart() {
                 </div>
             </header>
 
+            {(period === '7' || period === '30') && (
+                <ListStatus query={{ isLoading: daily.isLoading || hourly.isLoading, isError: daily.isError || hourly.isError }}
+                    count={chartData.length} retry={() => Promise.all([daily.refetch(), hourly.refetch()])} />
+            )}
             {/* Metrics row */}
             <div className="mx-5 flex flex-wrap items-baseline gap-x-5 gap-y-2 border-t border-border/60 py-3 text-sm tabular-nums">
                 <StatItem label={t('metrics.requests')} value={metrics.requests} />

@@ -2,6 +2,7 @@ package op
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"testing"
@@ -167,6 +168,39 @@ func TestDBImportDeduplicatesOnSecondImport(t *testing.T) {
 	}
 	if channelCount != 1 {
 		t.Fatalf("expected 1 channel after double import, got %d", channelCount)
+	}
+}
+
+func TestBackupModelOverrideRemapsExplicitEnabled(t *testing.T) {
+	ctx := setupBackupTestDB(t)
+	dump := buildTestDump()
+	dump.SiteAccounts[0].ID = 81
+	dump.SiteModelStateOverrides = []model.SiteModelStateOverride{
+		{ID: 22, SiteAccountID: 81, GroupKey: "default", ModelName: "manual", Disabled: false},
+	}
+	for range 2 {
+		if _, err := DBImportIncremental(ctx, dump); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var account model.SiteAccount
+	if err := dbpkg.GetDB().Where("name = ?", "account-1").First(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	var buf bytesBuffer
+	if err := DBExportZip(ctx, &buf, false, false); err != nil {
+		t.Fatal(err)
+	}
+	z, err := zipReaderFromBytes(buf.Bytes())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var rows []model.SiteModelStateOverride
+	if err := json.Unmarshal([]byte(readZipFile(t, z, "site_model_state_overrides.json")), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].SiteAccountID != account.ID || account.ID == 81 || rows[0].Disabled {
+		t.Fatalf("unexpected remapped overrides: %+v", rows)
 	}
 }
 

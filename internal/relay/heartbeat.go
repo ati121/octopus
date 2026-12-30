@@ -127,10 +127,7 @@ func (h *earlyHeartbeat) Hand() {
 	if h == nil {
 		return
 	}
-	if !h.handed.CompareAndSwap(false, true) {
-		return
-	}
-	if h.cancel != nil {
+	if h.handed.CompareAndSwap(false, true) && h.cancel != nil {
 		h.cancel()
 	}
 	<-h.done
@@ -141,14 +138,7 @@ func (h *earlyHeartbeat) Stop() {
 		return
 	}
 	h.stopped.Store(true)
-	if !h.handed.CompareAndSwap(false, true) {
-		<-h.done
-		return
-	}
-	if h.cancel != nil {
-		h.cancel()
-	}
-	<-h.done
+	h.Hand()
 }
 
 func (h *earlyHeartbeat) HeaderWritten() bool {
@@ -175,6 +165,7 @@ func (h *earlyHeartbeat) WriteSSEError(statusCode int, message string) {
 }
 
 func (h *earlyHeartbeat) FlushOrError(c *gin.Context, statusCode int, message string) {
+	h.Hand()
 	if h != nil && h.HeaderWritten() {
 		h.WriteSSEError(statusCode, message)
 		return

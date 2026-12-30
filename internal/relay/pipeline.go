@@ -96,6 +96,7 @@ func (ra *relayAttempt) runPipeline(ctx context.Context, out *axon.Outbound, exe
 		}
 		return 0, err
 	}
+	ra.heartbeat.Hand()
 	if execution.Result.Stream {
 		copyProxyResponseHeaders(ra.getStreamWriter().Header(), httpclient.GetResponseHeaders(execution.Result.EventStream))
 		err = ra.writePipelineStream(ctx, execution.Result.EventStream, vault)
@@ -126,7 +127,6 @@ func (ra *relayAttempt) runPipeline(ctx context.Context, out *axon.Outbound, exe
 }
 
 func (ra *relayAttempt) writePipelineStream(ctx context.Context, events streams.Stream[*httpclient.StreamEvent], vault *redact.Vault) error {
-	ra.heartbeat.Hand()
 	writer := ra.getStreamWriter()
 	writer.Header().Set("Content-Type", "text/event-stream")
 	writer.Header().Set("Cache-Control", "no-cache")

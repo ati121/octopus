@@ -1,4 +1,10 @@
 {
+    "listState": {
+        "loading": "Loading…",
+        "failed": "Could not load data",
+        "empty": "No matching records",
+        "retry": "Retry"
+    },
     "login": {
         "username": "Username",
         "usernamePlaceholder": "Enter your username",
@@ -192,6 +198,7 @@
             "description": "Base URL clients use to reach this service. When set, an export button appears in the API key list"
         },
         "statsSaveInterval": {
+            "invalid": "Enter a whole number of minutes from 1 to {max}.",
             "label": "Stats Save Interval",
             "placeholder": "Enter interval in minutes"
         },
@@ -444,6 +451,9 @@
             "last": "Last",
             "never": "Never",
             "llmSync": {
+                "partial": "Channel sync: {succeeded} succeeded, {failed} failed",
+                "empty": "No channels have automatic sync enabled",
+                "busy": "Channel sync is already running",
                 "label": "Channel sync",
                 "button": "Sync Now",
                 "pending": "Syncing...",

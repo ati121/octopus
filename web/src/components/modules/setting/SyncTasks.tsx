@@ -11,6 +11,7 @@ import { toast } from '@/components/common/Toast';
 import { useSettingStore } from '@/stores/setting';
 import { translateSiteMessage } from '@/components/modules/site/site-message';
 import { SettingCard, useSettingField } from './shared';
+import { syncOutcome } from '@/lib/channel-sync';
 
 function getErrorMessage(error: unknown, fallback: string) {
     if (error instanceof Error && error.message.trim()) {
@@ -83,7 +84,7 @@ export function SettingSyncTasks() {
     const { data: lastSiteCheckinTime } = useSiteLastCheckinTime();
 
     const formatTime = (timeStr: string | undefined) => {
-        if (!timeStr) return t('syncTasks.never');
+        if (!timeStr || timeStr.startsWith('0001-')) return t('syncTasks.never');
         const date = new Date(timeStr);
         if (Number.isNaN(date.getTime())) return t('syncTasks.never');
         if (date.getFullYear() === 1) return t('syncTasks.never');
@@ -102,8 +103,16 @@ export function SettingSyncTasks() {
                 runLabel={t('syncTasks.llmSync.button')}
                 pendingLabel={t('syncTasks.llmSync.pending')}
                 onRun={() => syncChannel.mutate(undefined, {
-                    onSuccess: () => toast.success(t('syncTasks.llmSync.success')),
-                    onError: () => toast.error(t('syncTasks.llmSync.failed')),
+                    onSuccess: (result) => {
+                        switch (syncOutcome(result)) {
+                            case 'partial': return toast.warning(t('syncTasks.llmSync.partial', { ...result }));
+                            case 'empty': return toast.info(t('syncTasks.llmSync.empty'));
+                            case 'failed': return toast.error(t('syncTasks.llmSync.failed'));
+                            case 'success': return toast.success(t('syncTasks.llmSync.success'));
+                        }
+                    },
+                    onError: (error) => toast.error(t('code' in error && error.code === 409
+                        ? 'syncTasks.llmSync.busy' : 'syncTasks.llmSync.failed')),
                 })}
             />
 

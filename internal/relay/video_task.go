@@ -131,7 +131,7 @@ func relayVideoTask(c *gin.Context, content bool) {
 	}
 	defer res.Body.Close()
 	if content && (res.StatusCode < 400 || c.Request.Method == http.MethodHead) {
-		streamVideoContent(c, res, func() { timer.Reset(timeout) })
+		streamVideoContent(c, res, timeout, func() { timer.Reset(timeout) })
 		return
 	}
 	// Error responses, including 416, are bounded just like task metadata.
@@ -208,7 +208,10 @@ func (route videoRoute) taskRequest(ctx context.Context, req *http.Request, id s
 	return wire, nil
 }
 
-func streamVideoContent(c *gin.Context, res *http.Response, onProgress func()) {
+func streamVideoContent(c *gin.Context, res *http.Response, timeout time.Duration, onProgress func()) {
+	// Canceling the upstream request cannot unblock a stalled client write.
+	controller := http.NewResponseController(c.Writer)
+	_ = controller.SetWriteDeadline(time.Now().Add(timeout))
 	copyVideoHeaders(c.Writer.Header(), res.Header,
 		"Content-Type", "Content-Length", "Content-Encoding", "Content-Disposition", "Content-Range",
 		"Accept-Ranges", "ETag", "Last-Modified", "Retry-After", "X-Request-ID")
@@ -217,6 +220,7 @@ func streamVideoContent(c *gin.Context, res *http.Response, onProgress func()) {
 	c.Header("Content-Security-Policy", "sandbox")
 	c.Status(res.StatusCode)
 	c.Writer.WriteHeaderNow()
+	_ = controller.SetWriteDeadline(time.Time{})
 	if c.Request.Method == http.MethodHead || res.StatusCode == http.StatusNotModified || res.StatusCode == http.StatusNoContent {
 		return
 	}
@@ -228,16 +232,18 @@ func streamVideoContent(c *gin.Context, res *http.Response, onProgress func()) {
 		n, err := res.Body.Read(buf)
 		if n > 0 {
 			onProgress()
+			_ = controller.SetWriteDeadline(time.Now().Add(timeout))
 			if _, writeErr := c.Writer.Write(buf[:n]); writeErr != nil {
 				return
 			}
 			c.Writer.Flush()
+			_ = controller.SetWriteDeadline(time.Time{})
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
 				// A normal return would finish a chunked download with a valid
 				// end marker. Abort the write so clients can detect truncation.
-				_ = http.NewResponseController(c.Writer).SetWriteDeadline(time.Now())
+				_ = controller.SetWriteDeadline(time.Now())
 				_ = c.Error(errors.New("video download interrupted"))
 			}
 			return

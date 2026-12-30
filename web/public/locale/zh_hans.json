@@ -1,4 +1,10 @@
 {
+    "listState": {
+        "loading": "正在加载…",
+        "failed": "数据加载失败",
+        "empty": "暂无匹配记录",
+        "retry": "重试"
+    },
     "login": {
         "username": "用户名",
         "usernamePlaceholder": "请输入用户名",
@@ -192,6 +198,7 @@
             "description": "客户端访问本服务的基础地址，填写后 API 密钥列表将显示导出按钮"
         },
         "statsSaveInterval": {
+            "invalid": "保存周期须为 1 至 {max} 之间的整数（分钟）",
             "label": "统计保存周期（分钟）",
             "placeholder": "请输入周期（分钟）"
         },
@@ -444,6 +451,9 @@
             "last": "上次",
             "never": "从未执行",
             "llmSync": {
+                "partial": "渠道同步：成功 {succeeded} 个，失败 {failed} 个",
+                "empty": "没有开启自动同步的渠道",
+                "busy": "渠道同步正在进行中",
                 "label": "渠道同步",
                 "button": "立即同步",
                 "pending": "同步中...",

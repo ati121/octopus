@@ -9,6 +9,7 @@ import { VirtualizedGrid } from '@/components/common/VirtualizedGrid';
 import { useSearchStore } from '@/components/modules/toolbar';
 import { useToolbarViewOptionsStore } from '@/components/modules/toolbar/view-options-store';
 import { useLogUIStore } from './ui-store';
+import { ListStatus } from '@/components/common/ListStatus';
 
 type LogFilters = {
     keyword: string;
@@ -93,7 +94,7 @@ export function Log() {
         return next;
     }, [siteActionTargetsQuery.data]);
 
-    const canLoadMore = hasMore && !isLoading && !isLoadingMore && logs.length > 0;
+    const canLoadMore = hasMore && !isLoading && !isLoadingMore && !liveLogsQuery.listError && logs.length > 0;
     const handleReachEnd = useCallback(() => {
         if (!canLoadMore) return;
         void loadMore();
@@ -123,6 +124,7 @@ export function Log() {
     }, [handleRefresh, refreshRequestId]);
 
     const footer = useMemo(() => {
+        if (liveLogsQuery.listError) return null;
         if (hasMore) {
             return (
                 <div className="flex justify-center py-4">
@@ -138,10 +140,12 @@ export function Log() {
             );
         }
         return null;
-    }, [hasMore, logs.length, t]);
+    }, [hasMore, logs.length, t, liveLogsQuery.listError]);
 
     return (
         <div className="flex h-full min-h-0 flex-col gap-3">
+            <ListStatus query={{ isLoading, isError: liveLogsQuery.listError }} count={logs.length}
+                retry={liveLogsQuery.nextPageError ? loadMore : handleRefresh} />
             {warning ? (
                 <div className="rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">
                     {warning}

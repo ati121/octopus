@@ -347,8 +347,17 @@ func respondChannelValidationFailed(c *gin.Context, err error) {
 }
 
 func syncChannel(c *gin.Context) {
-	task.SyncModelsTask()
-	resp.Success(c, nil)
+	result, err := task.SyncModels()
+	switch {
+	case errors.Is(err, task.ErrSyncModelsBusy):
+		resp.Error(c, http.StatusConflict, "channel sync already running")
+	case err != nil:
+		resp.Error(c, http.StatusInternalServerError, "failed to list channels")
+	case result.Succeeded == 0 && result.Failed > 0:
+		resp.Error(c, http.StatusBadGateway, "all channel syncs failed")
+	default:
+		resp.Success(c, result)
+	}
 }
 
 func getLastSyncTime(c *gin.Context) {

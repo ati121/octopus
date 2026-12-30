@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"net/url"
 	"strconv"
+	"time"
 )
 
 type SettingKey string
+
+const MaxStatsSaveMinutes = int((1<<63 - 1) / time.Minute)
 
 const (
 	SettingKeyProxyURL                         SettingKey = "proxy_url"
@@ -123,8 +126,11 @@ func DefaultSettings() []Setting {
 
 func (s *Setting) Validate() error {
 	switch s.Key {
-	case SettingKeySyncLLMInterval, SettingKeySiteSyncInterval,
-		SettingKeySiteCheckinInterval, SettingKeyRelayLogKeepPeriod,
+	case SettingKeyStatsSaveInterval:
+		return validateIntRange(s.Value, 1, MaxStatsSaveMinutes)
+	case SettingKeySyncLLMInterval, SettingKeySiteSyncInterval, SettingKeySiteCheckinInterval:
+		return validateIntRange(s.Value, 0, int((1<<63-1)/time.Hour))
+	case SettingKeyRelayLogKeepPeriod,
 		SettingKeyCircuitBreakerThreshold, SettingKeyCircuitBreakerCooldown, SettingKeyCircuitBreakerMaxCooldown:
 		_, err := strconv.Atoi(s.Value)
 		if err != nil {
